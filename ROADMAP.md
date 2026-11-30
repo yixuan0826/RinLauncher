@@ -108,18 +108,16 @@
 ### 稳定性与架构
 
 - [ ] `config_manager.py` 继续拆分：配置归一化 / 动作 sanitize / watchdog 监听 /
-      QML facade 分家（第一批已把磁盘、备份、图标拆走，当前约 2500 行）
+      QML facade 分家（第一批已把磁盘、备份、图标拆走，当前 2272 行）
 - [x] 配置 schema 校验：`autoBackupKeep` / `autoBackupIntervalDays` / 颜色 / 布尔
       字段已做类型与范围兜底，坏 YAML 会保留 `.broken` 并尝试最近备份（1.2.2）
-- [ ] `updater.py` 拆分：版本解析 / 下载 / 安装脚本生成（当前约 1250 行，
-      `updater_release.py` 另 276 行）
-- [ ] autostart 后台回调在 QObject 销毁后仍尝试发信号（测试输出可见
-      `Signal source has been deleted`）——回调查发前加防御，避免异常噪音
+- [ ] `updater.py` 拆分：版本解析 / 下载 / 安装脚本生成（当前 1124 行，
+      `updater_release.py` 另 230 行）
 
 ### 功能
 
 - [ ] 小窗内搜索面板：小窗带 `WindowDoesNotAcceptFocus`，键盘输入收不到；
-      需要另开一个可聚焦的搜索浮层（1.2.0 目标）
+      需要另开一个可聚焦的搜索浮层（排在 1.2.0 之后，尚未排期）
 - [ ] 槽位拖拽排序 / 文件夹分组（现在只能上下移动）
 
 > 应用级 i18n **不做**：项目只面向中文用户，QML 里的 `qsTr` 保留原样，

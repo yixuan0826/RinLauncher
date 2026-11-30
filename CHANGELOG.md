@@ -61,6 +61,11 @@ PyInstaller 时代的残留，其实是 Nuitka standalone 的默认值。
 - 新增运行期路径、归一逻辑、自启动命令、重启目标、启动项提示的回归测试；
   全量测试 232 项通过。
 - 版本号、更新日志、README、Roadmap、接手指南同步到 `1.2.7-pre`。
+- 退出时不再刷 `Signal source has been deleted`：启动方式的后台刷新线程
+  在退出前等完，回调侧对已析构的 `ConfigManager` 直接跳过（新增
+  `tests/test_startup_refresh.py`）。同时修正接手指南里已过时的
+  `appmodset.conf` 抢锁说明与两处 zip 体积数字，Roadmap 的模块行数
+  改成本次实测值。
 
 ### 已知事项
 

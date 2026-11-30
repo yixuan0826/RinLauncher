@@ -29,7 +29,7 @@ Rin Launcher 是 Windows 10/11 的启动台：常驻右下角的小窗、托盘�
 4. **Nuitka + UPX 策略**：只对主 exe 执行 `upx --best`。不要压 Qt DLL /
    插件：实测冷启动会从约 1.05 s 退化到约 2.2 s，已明确拒绝。
 5. **zip 体积门禁 55 MiB**（CI 用 PowerShell 的 1 MB = 1,048,576 B）。
-   当前约 54.47 MiB，空间很紧；新增依赖前先估算。
+   当前 57,172,467 B（54.52 MiB），空间很紧；新增依赖前先估算。
 6. **不要随手改更新载荷结构 / `appmodset.conf` 语义 / 单实例协议**。
    这些牵一发动全身；要改必须同时更新 `updater.py`、`app_mode.py`、
    `install-manifest.json` 生成逻辑、测试与文档。
@@ -94,9 +94,10 @@ first-run / normal-boot / failsafe / debug / channel / recovery
 `channel` 是 `stable` / `prerelease` 的单一来源。
 
 安装目录不可写时，`ConfigManager._write_app_mode()` 会退到数据目录的
-`appmodset.conf` 覆盖文件。已知边界：`main.py` 在抢单实例锁之前只读安装
-目录文件；数据目录覆盖由 `ConfigManager` 再合并。若将来正式支持 Program
-Files 安装，需要把这段合并前移。
+`appmodset.conf` 覆盖文件。`main.py` 在抢单实例锁之前就调用
+`app_mode.load_effective(None, peek_config_dir())` 把覆盖值叠进来，否则
+Program Files 下写的 `recovery==true` 会被旧实例挡掉。这条合并路径已有测试；
+新增 appmodset 键时两边（`app_mode` 与 `main.py` 的预读）都要照顾到。
 
 ### 4.3 重启
 
