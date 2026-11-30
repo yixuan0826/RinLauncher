@@ -41,6 +41,11 @@ _TASK_CACHE_TTL = 30.0
 _task_cache: tuple[float, bool, bool] | None = None
 _task_lock = threading.Lock()
 
+# 在途的刷新线程：退出前要能把它们等完，否则回调会在 ConfigManager 析构后
+# 才跑，往一个已删除的 QObject 上 emit（``Signal source has been deleted``）。
+_refresh_threads: set[threading.Thread] = set()
+_refresh_lock = threading.Lock()
+
 
 def _schtasks(args: list[str]) -> subprocess.CompletedProcess[bytes]:
     return subprocess.run(
@@ -238,21 +243,59 @@ def task_exists_cached() -> bool:
     return cached[0] if cached is not None else False
 
 
+#: 每次 join 的等待上限。schtasks 一次 70~200 ms，正常路径远远用不完；
+#: 这个上限只用来保证「等不完也能退」。
+_FLUSH_TIMEOUT = 2.0
+
+
+def _forget_thread(thread: threading.Thread) -> None:
+    with _refresh_lock:
+        _refresh_threads.discard(thread)
+
+
+def flush_pending_refresh(timeout: float = _FLUSH_TIMEOUT) -> int:
+    """等所有在途的状态刷新跑完，返回仍然在跑的线程数。
+
+    刷新线程是 daemon：程序退出时 ``ConfigManager`` 可能已经析构，回调再往
+    一个死掉的 QObject 上 emit 只会刷 ``Signal source has been deleted`` 噪音。
+    由 ``main()`` 在跑完 Qt 事件循环后、对象析构前调用一次。总等待时间上限是
+    ``timeout``，不是每个线程各等 ``timeout``（见 ``deadline``）。
+    """
+    deadline = time.monotonic() + timeout
+    with _refresh_lock:
+        pending = list(_refresh_threads)
+    for thread in pending:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        thread.join(remaining)
+    with _refresh_lock:
+        _refresh_threads.difference_update(
+            t for t in _refresh_threads if not t.is_alive())
+        return len(_refresh_threads)
+
+
 def refresh_task_exists_async(on_done=None) -> None:
     """后台线程刷一遍任务状态；完成后调 ``on_done(值)``（回调里发 Qt 信号回主线程）。"""
     def work() -> None:
-        from rin_launcher import ecoqos
+        try:
+            from rin_launcher import ecoqos
 
-        ecoqos.enable_current_thread()
-        exists, current = _query_task_status()
-        _store_task_cache(exists, current)
-        if on_done is not None:
-            try:
-                on_done(exists)
-            except Exception:
-                logger.exception("task-state refresh callback failed")
+            ecoqos.enable_current_thread()
+            exists, current = _query_task_status()
+            _store_task_cache(exists, current)
+            if on_done is not None:
+                try:
+                    on_done(exists)
+                except Exception:
+                    logger.exception("task-state refresh callback failed")
+        finally:
+            _forget_thread(threading.current_thread())
 
-    threading.Thread(target=work, name="task-state-refresh", daemon=True).start()
+    thread = threading.Thread(target=work, name="task-state-refresh", daemon=True)
+    with _refresh_lock:
+        _refresh_threads.add(thread)
+    thread.start()
 
 
 def create_task() -> bool:

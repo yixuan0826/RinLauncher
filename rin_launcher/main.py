@@ -970,7 +970,13 @@ def main() -> int:
             return 1
         launcher.start_single_instance_server()
         launcher.hotkey.activated.connect(launcher.toggle_compact)
-    return launcher.run()
+    code = launcher.run()
+    # 事件循环已经结束，ConfigManager 随时可能析构：先等在途的启动状态刷新把
+    # 回调跑完，否则它会往已删除的 QObject 上 emit（退出日志的噪音）。
+    from rin_launcher import autostart
+
+    autostart.flush_pending_refresh()
+    return code
 
 
 if __name__ == "__main__":

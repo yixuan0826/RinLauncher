@@ -1575,13 +1575,23 @@ class ConfigManager(QObject):
         autostart.refresh_task_exists_async(self._startup_refresh_callback())
 
     def _startup_refresh_callback(self) -> Callable[[bool], None]:
-        """后台线程只拿弱引用，别让它在页面退出后还攥着 ConfigManager。"""
+        """后台线程只拿弱引用，别让它在页面退出后还攥着 ConfigManager。
+
+        弱引用还不够：刷新线程是 daemon，退出时 C++ 侧可能已经先一步析构，
+        这时 ``obj.startupStateChanged.emit()`` 会抛
+        ``RuntimeError: Signal source has been deleted``（退出日志里的噪音）。
+        与 ``updater._safe_emit`` 同一处理方式。
+        """
         ref = weakref.ref(self)
 
         def done(_value: bool) -> None:
             obj = ref()
-            if obj is not None:
+            if obj is None:
+                return
+            try:
                 obj.startupStateChanged.emit()
+            except RuntimeError:
+                logger.debug("启动状态信号的目标已析构，跳过 emit", exc_info=True)
 
         return done
 
