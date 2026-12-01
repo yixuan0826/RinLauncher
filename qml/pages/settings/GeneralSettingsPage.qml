@@ -350,10 +350,14 @@ Item {
 
     function reloadStartup() {
         var info = ConfigManager.getStartupState()
-        startupCombo.currentIndex = Math.max(0, startupModes.indexOf(info.state))
+        // 显示用户设的期望值，不是系统探测值：重启后系统状态还没预热，
+        // 拿 state 当选中项会把已生效的「管理员自启动」显示成「关闭」。
+        startupCombo.currentIndex = Math.max(0, startupModes.indexOf(info.mode))
         // 任务计划 / 注册表可能还指着旧版本的 exe（更新、移动目录后最常见）。
         // 这时 state 会回落到 off，和设置的 mode 不一致；提示用户重新选一次。
-        startupMismatch = info.mode !== "off" && info.state !== info.mode
+        // known 为假表示还没探测过，此时不报失效。
+        startupMismatch = info.known && info.mode !== "off"
+            && info.state !== info.mode
             && startupPendingAttempts <= 0
     }
 

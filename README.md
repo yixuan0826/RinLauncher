@@ -4,7 +4,7 @@
 > 自启动等功能会接触系统，请自行评估风险后使用。
 
 基于 **RinUI（PySide6 + QML）** 的 Windows 桌面启动台：常驻右下角的小窗负责「点一下
-即可」，启动台编辑与设置各自独立成窗。当前版本 **1.2.7-pre**（开发代号 **Hoshimi Miyabi**），
+即可」，启动台编辑与设置各自独立成窗。当前版本 **1.2.8-pre**（开发代号 **Remielle**），
 是 1.3.0 的 Nuitka 预发布验证版（RinUI 0.5.0 / PySide6 6.12），完整变更见
 [更新日志](CHANGELOG.md)，历史发行见
 [Releases](https://github.com/yixuan0826/RinLauncher/releases)。
@@ -86,7 +86,10 @@ python scripts/build_nuitka.py --zig --upx  # 本机没有 MSVC 时用 Nuitka �
 CI 生成 `RinLauncher.zip`。构建脚本会裁掉 WebEngine、3D、Charts、OpenGL 等
 未使用 Qt 模块；发布前可用 `scripts/bench_frozen.py` 测冻结包冷启动。
 
-1.2.7-pre 只发布便携 zip，不提供安装器；未签名产物的 SmartScreen 提示属预期。
+1.2.8-pre 只发布便携 zip，不提供安装器；未签名产物的 SmartScreen 提示属预期。
+首次运行时 Windows 会显示「已保护你的电脑」：点「更多信息」→「仍要运行」即可。
+发布页同时给出 `RinLauncher.zip` 的 SHA-256，可自行核对下载内容；
+不放心二进制时，也可以克隆仓库按源码运行（见下方「快速开始」）。
 
 ---
 
@@ -185,6 +188,9 @@ tests/          pytest 回归
 
 ## 版本记录
 
+- **1.2.8-pre**（Remielle，1.3.0 预发布）：内置 MiSans L3 字体、新增「窗口」
+  设置分类（界面缩放 + 窗口偏移）、开始菜单改用 lnk 原名；修掉自启动显示
+  错乱、安装完整性校验卡死与 UWP 图标取不到；关于页回滚到 v1.1.0 版式。
 - **1.2.7-pre**（Hoshimi Miyabi，1.3.0 预发布）：修复 Nuitka 默认把
   `sys.executable` 指到 `<安装目录>\python.exe` 导致的启动路径问题——
   自启动、重启、更新与通知注册不再指向不存在的文件；新增启动诊断日志、

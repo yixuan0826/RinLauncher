@@ -178,7 +178,8 @@ jobs:
         run: |
           $mb = [math]::Round((Get-Item RinLauncher.zip).Length / 1MB, 2)
           Write-Host "RinLauncher.zip: $mb MB"
-          if ($mb -gt 55) { throw "RinLauncher.zip exceeds the 55 MB gate" }
+          # 1.2.8 起随包打进 MiSans L3（otf 约 14 MB），门禁从 55 提到 75 MiB。
+          if ($mb -gt 75) { throw "RinLauncher.zip exceeds the 75 MB gate" }
 
       - name: Extract release notes
         shell: pwsh

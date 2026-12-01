@@ -90,6 +90,9 @@ class UpdateManager(QObject):
     _progressReady = Signal(float)
     _downloadFinished = Signal(bool, str, bool, str)
     _speedReady = Signal(list)
+    # 安装完整性校验：进度与结果都从后台线程回主线程。
+    _verifyProgress = Signal(int, int)
+    _verifyReady = Signal(str, str)
 
     def __init__(self, config_manager: ConfigManager, parent: QObject | None = None):
         super().__init__(parent)
@@ -117,6 +120,9 @@ class UpdateManager(QObject):
         self._mirror_speeds: list[dict[str, Any]] = []
         self._speed_testing = False
         self._installation_status = ""
+        self._checking = False
+        self._check_done = 0
+        self._check_total = 0
         self._pending_backup: Path | None = None
         self._pending_repair_proc: Any = None
 
@@ -126,6 +132,8 @@ class UpdateManager(QObject):
         self._progressReady.connect(self._apply_progress)
         self._downloadFinished.connect(self._apply_download)
         self._speedReady.connect(self._apply_speed_results)
+        self._verifyProgress.connect(self._apply_verify_progress)
+        self._verifyReady.connect(self._apply_verify)
 
         self._cleanup_legacy()
         self._recover_interrupted_update()
@@ -248,6 +256,18 @@ class UpdateManager(QObject):
     def installationStatus(self) -> str:
         """最近一次「检查安装完整性」的结论。"""
         return self._installation_status
+
+    @Property(bool, notify=changed)
+    def checking(self) -> bool:
+        """安装完整性校验是否正在跑（界面据此禁用按钮、显示进度）。"""
+        return self._checking
+
+    @Property(float, notify=changed)
+    def checkProgress(self) -> float:
+        """完整性校验进度 0~1；未在校验时为 0。"""
+        if not self._checking or self._check_total <= 0:
+            return 0.0
+        return min(1.0, self._check_done / self._check_total)
 
     @Property(bool, notify=changed)
     def canRepair(self) -> bool:
@@ -773,34 +793,78 @@ class UpdateManager(QObject):
 
     @Slot()
     def checkInstallation(self) -> None:
-        """检查当前安装目录是否与 ``install-manifest.json`` 一致。"""
+        """检查当前安装目录是否与 ``install-manifest.json`` 一致。
+
+        逐个文件算 sha256 是重活（整个安装目录几百 MB），必须在后台线程跑：
+        以前这里是同步的，点一下按钮界面就卡死。
+        """
+        if self._checking:
+            return
+        self._checking = True
+        self._check_done = 0
+        self._check_total = 0
+        self._installation_status = "正在校验安装文件…"
+        self.changed.emit()
+        threading.Thread(
+            target=self._verify_worker, name="rin-verify-install", daemon=True).start()
+
+    def _verify_scan(self, on_progress=None) -> tuple[str, str]:
+        """同步扫描安装目录，返回 ``(状态文案, 错误文案)``。
+
+        抽成纯函数是为了能脱离线程和事件循环直接测；进度经 ``on_progress``
+        回调上报（worker 里就是发信号）。
+        """
         root = self._app_root()
         manifest = root / MANIFEST_NAME
         if not manifest.is_file():
-            self._installation_status = "没有安装清单（源码运行或旧版本安装）"
-            self.changed.emit()
-            return
+            return "没有安装清单（源码运行或旧版本安装）", ""
         try:
             data = json.loads(manifest.read_text(encoding="utf-8"))
-            files = data.get("files") if isinstance(data, dict) else {}
-            missing = [name for name in files if not (root / str(name)).is_file()]
-            bad = [
-                name for name in files
-                if (root / str(name)).is_file()
-                and _sha256_file(root / str(name)).lower() != str(files[name]).lower()
-            ]
         except (OSError, ValueError, TypeError) as exc:
-            self._installation_status = f"安装清单读取失败：{exc}"
-            self.changed.emit()
-            return
+            return f"安装清单读取失败：{exc}", ""
+        files = data.get("files") if isinstance(data, dict) else {}
+        names = [str(name) for name in files]
+        total = len(names)
+        if on_progress is not None:
+            on_progress(0, total)
+        missing: list[str] = []
+        bad: list[str] = []
+        try:
+            for index, name in enumerate(names, start=1):
+                path = root / name
+                if not path.is_file():
+                    missing.append(name)
+                elif _sha256_file(path).lower() != str(files[name]).lower():
+                    bad.append(name)
+                # 每 16 个文件报一次进度，别让信号把主线程淹了。
+                if on_progress is not None and (index % 16 == 0 or index == total):
+                    on_progress(index, total)
+        except OSError as exc:
+            return f"安装清单读取失败：{exc}", ""
         if missing or bad:
             detail = "；".join(
                 [f"缺少 {len(missing)} 个文件"] * bool(missing)
                 + [f"{len(bad)} 个文件损坏"] * bool(bad))
-            self._installation_status = f"安装不完整：{detail}"
-            self._last_error = self._installation_status
-        else:
-            self._installation_status = f"安装完整（{len(files)} 个文件）"
+            status = f"安装不完整：{detail}"
+            return status, status
+        return f"安装完整（{total} 个文件）", ""
+
+    def _verify_worker(self) -> None:
+        ecoqos.enable_current_thread()
+        status, error = self._verify_scan(
+            lambda done, total: self._safe_emit(self._verifyProgress, done, total))
+        self._safe_emit(self._verifyReady, status, error)
+
+    def _apply_verify_progress(self, done: int, total: int) -> None:
+        self._check_done = done
+        self._check_total = total
+        self.changed.emit()
+
+    def _apply_verify(self, status: str, error: str) -> None:
+        self._checking = False
+        self._installation_status = status
+        if error:
+            self._last_error = error
         self.changed.emit()
 
     @Slot()

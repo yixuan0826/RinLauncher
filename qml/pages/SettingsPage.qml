@@ -30,6 +30,8 @@ Item {
           icon: "ic_fluent_settings_20_regular" },
         { key: "personalization", title: qsTr("个性化"),
           icon: "ic_fluent_paint_brush_20_regular" },
+        { key: "window", title: qsTr("窗口"),
+          icon: "ic_fluent_window_20_regular" },
         { key: "notification", title: qsTr("通知"),
           icon: "ic_fluent_alert_20_regular" },
         { key: "update", title: qsTr("更新"),
@@ -288,6 +290,10 @@ Item {
                     id: personalizationPage
                     page: settingsPage
                 }
+                WindowSettingsPage {
+                    id: windowPage
+                    page: settingsPage
+                }
                 NotificationSettingsPage {
                     id: notificationPage
                     page: settingsPage
@@ -375,6 +381,7 @@ Item {
         model = ConfigManager.getSettings()
         generalPage.reload()
         personalizationPage.reload()
+        windowPage.reload()
         notificationPage.reload()
         updatePage.reload()
         backupPage.reload()

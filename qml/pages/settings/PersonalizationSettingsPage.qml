@@ -214,52 +214,6 @@ Item {
                     }
                 }
 
-                FormRow {
-                    label: qsTr("贴角位置")
-                    description: qsTr("完整启动台与迷你条都贴着所选角落")
-                    RinComboBox {
-                        id: cornerCombo
-                        Layout.preferredWidth: 180
-                        model: [qsTr("右下"), qsTr("左下")]
-                        onActivated: function (index) {
-                            if (!pageRoot.page || pageRoot.page.syncing) return
-                            pageRoot.page.apply("windowCorner",
-                                index === 1 ? "bottom-left" : "bottom-right")
-                        }
-                    }
-                }
-
-                FormRow {
-                    label: qsTr("X 轴偏移")
-                    description: qsTr("像素；正数向右")
-                    SpinBox {
-                        id: offsetXBox
-                        Layout.preferredWidth: 160
-                        from: -2000
-                        to: 2000
-                        stepSize: 1
-                        onValueModified: {
-                            if (!pageRoot.page || pageRoot.page.syncing) return
-                            pageRoot.page.apply("windowOffsetX", value)
-                        }
-                    }
-                }
-
-                FormRow {
-                    label: qsTr("Y 轴偏移")
-                    description: qsTr("像素；正数向下")
-                    SpinBox {
-                        id: offsetYBox
-                        Layout.preferredWidth: 160
-                        from: -2000
-                        to: 2000
-                        stepSize: 1
-                        onValueModified: {
-                            if (!pageRoot.page || pageRoot.page.syncing) return
-                            pageRoot.page.apply("windowOffsetY", value)
-                        }
-                    }
-                }
             }
 
             SettingsGroup {
@@ -340,9 +294,7 @@ Item {
         animationSwitch.checked = model.animationEnabled !== false
         modeCombo.currentIndex = Math.max(0,
             ["normal", "mini"].indexOf(model.compactMode === "mini" ? "mini" : "normal"))
-        cornerCombo.currentIndex = model.windowCorner === "bottom-left" ? 1 : 0
-        offsetXBox.value = Number(model.windowOffsetX || 0)
-        offsetYBox.value = Number(model.windowOffsetY || 0)
+        // 贴角与窗口偏移已拆到「设置 → 窗口」（WindowSettingsPage）。
         compactSlider.value = model.compactTransparency !== undefined
             ? Number(model.compactTransparency) : 82
         miniSlider.value = model.miniTransparency !== undefined

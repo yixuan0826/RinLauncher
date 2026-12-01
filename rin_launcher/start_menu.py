@@ -132,37 +132,51 @@ def _should_skip(name: str, target: str) -> bool:
     return any(word in lowered for word in _SKIP_WORDS)
 
 
+def _read_package_repo(hive: int) -> dict[str, Path]:
+    """从某个注册表根读包仓库；读不到就返回空表。"""
+    roots: dict[str, Path] = {}
+    try:
+        import winreg
+
+        with winreg.OpenKey(hive, _PACKAGE_REPOSITORY) as key:
+            index = 0
+            while True:
+                try:
+                    full_name = winreg.EnumKey(key, index)
+                except OSError:
+                    break
+                index += 1
+                # 键名是 PackageFullName：Name_Version_Arch_ResourceId_PublisherId，
+                # 包族名只保留 Name 与 PublisherId。
+                parts = full_name.split("_")
+                if len(parts) < 2:
+                    continue
+                try:
+                    with winreg.OpenKey(key, full_name) as entry:
+                        root = winreg.QueryValueEx(entry, "PackageRootFolder")[0]
+                except OSError:
+                    continue
+                roots[f"{parts[0]}_{parts[-1]}".lower()] = Path(str(root))
+    except (OSError, ImportError):
+        logger.debug("Cannot read the AppModel package repository", exc_info=True)
+    return roots
+
+
 def _load_package_roots() -> dict[str, Path]:
-    """包族名 → 安装目录。读 HKCU 的 AppModel 包仓库，整表只读一次。"""
+    """包族名 → 安装目录。先读 HKCU，再补 HKLM（系统级预装应用）。
+
+    只读 HKCU 会漏掉只注册在机器范围的包，那些 UWP 应用就永远拿不到图标。
+    """
     global _package_roots
     if _package_roots is not None:
         return _package_roots
     roots: dict[str, Path] = {}
     if sys.platform == "win32":
-        try:
-            import winreg
+        import winreg
 
-            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _PACKAGE_REPOSITORY) as key:
-                index = 0
-                while True:
-                    try:
-                        full_name = winreg.EnumKey(key, index)
-                    except OSError:
-                        break
-                    index += 1
-                    # 键名是 PackageFullName：Name_Version_Arch_ResourceId_PublisherId，
-                    # 包族名只保留 Name 与 PublisherId。
-                    parts = full_name.split("_")
-                    if len(parts) < 2:
-                        continue
-                    try:
-                        with winreg.OpenKey(key, full_name) as entry:
-                            root = winreg.QueryValueEx(entry, "PackageRootFolder")[0]
-                    except OSError:
-                        continue
-                    roots[f"{parts[0]}_{parts[-1]}".lower()] = Path(str(root))
-        except OSError:
-            logger.debug("Cannot read the AppModel package repository", exc_info=True)
+        # HKLM 先读，HKCU 后读：同族名时以当前用户的安装位置为准。
+        roots.update(_read_package_repo(winreg.HKEY_LOCAL_MACHINE))
+        roots.update(_read_package_repo(winreg.HKEY_CURRENT_USER))
     _package_roots = roots
     return roots
 
@@ -242,6 +256,31 @@ def _resolve_uwp_logo(root: Path, logo: str) -> Path | None:
         -_image_area(item), *_asset_rank(item)))
 
 
+def _fallback_uwp_logo(root: Path) -> Path | None:
+    """清单读不到 / Logo 属性解析失败时的兜底：包目录里挑最大的 Logo 类 PNG。
+
+    ``AppxManifest.xml`` 在某些 ACL 限制下读不出来，但包目录本身可读；这时
+    与其交给界面显示占位字形，不如按文件名挑一张最像应用图标的。
+    """
+    assets = root / "Assets"
+    search_root = assets if assets.is_dir() else root
+    best: Path | None = None
+    best_area = 0
+    try:
+        for item in search_root.rglob("*.png"):
+            stem = item.stem.lower()
+            if "logo" not in stem and "squircle" not in stem:
+                continue
+            if "contrast" in stem:
+                continue
+            area = _image_area(item)
+            if area > best_area:
+                best, best_area = item, area
+    except OSError:
+        return None
+    return best
+
+
 def _uwp_icon(app_id: str) -> str:
     """AUMID → ``file:<图标路径>``；取不到时返回空串（界面退回占位字形）。"""
     key = app_id.lower()
@@ -297,7 +336,14 @@ def _uwp_icon(app_id: str) -> str:
                 best_area = area
         if best is not None:
             icon = f"file:{best}"
-    _uwp_icon_cache[key] = icon
+        else:
+            spare = _fallback_uwp_logo(root) if root is not None else None
+            if spare is not None:
+                icon = f"file:{spare}"
+    # 只缓存成功结果：清单读不到可能是暂时的（包正在更新 / 文件被占用），
+    # 缓存空串会让这个应用永远拿不到图标。
+    if icon:
+        _uwp_icon_cache[key] = icon
     return icon
 
 
@@ -309,8 +355,11 @@ def _parse_lnk(shell: Any, path: Path) -> dict[str, Any] | None:
             return None
         arguments = str(shortcut.Arguments or "").strip()
         working_dir = os.path.expandvars(str(shortcut.WorkingDirectory or "").strip())
-        name = str(shortcut.Description or "").strip() or path.stem
-        if _should_skip(name, target):
+        # 名称一律用 .lnk 文件名（Deepseek.lnk → Deepseek），不再优先取
+        # 快捷方式里的 Description：那个字段常被安装器写成「某某 快捷方式」。
+        # 过滤仍把 Description 算进去，卸载 / 帮助类条目还是会被跳过。
+        name = path.stem
+        if _should_skip(f"{name} {shortcut.Description or ''}", target):
             return None
         # WSA 安卓应用不是 UWP：它们只是普通的 .lnk（目标 WsaClient.exe），
         # 正确的应用图标写在快捷方式自己的 IconLocation 里。跟随 target 去抽

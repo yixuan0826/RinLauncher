@@ -27,6 +27,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     # 面板磁贴尺寸：small / medium / large。档位只定「目标边长」，
     # 每行放几格由小窗宽度自动算（见 qml/components/CompactPanel.qml）。
     "tileSize": "medium",
+    # 启动台界面缩放：0.8~1.4，作用在格子边长与字号上，不改窗口尺寸。
+    "windowScale": 1.0,
     "autoBackupEnabled": True,
     "autoBackupIntervalDays": 7,
     "autoBackupKeep": 8,

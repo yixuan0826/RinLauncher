@@ -243,6 +243,16 @@ def task_exists_cached() -> bool:
     return cached[0] if cached is not None else False
 
 
+def task_state_known() -> bool:
+    """系统状态是否已经有可信的探测结果。
+
+    界面必须能区分「系统里真的没配」和「还没探测过」：重启后缓存是空的，
+    这时 ``startup_state()`` 会回落到 ``off``，直接拿去显示就会把用户设好的
+    ``admin`` 显示成「关闭」。
+    """
+    return _cached_task_status() is not None
+
+
 #: 每次 join 的等待上限。schtasks 一次 70~200 ms，正常路径远远用不完；
 #: 这个上限只用来保证「等不完也能退」。
 _FLUSH_TIMEOUT = 2.0

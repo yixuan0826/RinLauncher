@@ -69,6 +69,15 @@ NOFOLLOW = (
     "cv2",
     "IPython",
     "pytest",
+    # 开发期工具链不该进发布包：测试、lint、文档生成器都不被运行期引用。
+    "_pytest",
+    "ruff",
+    "tests",
+    "pydoc",
+    "doctest",
+    "setuptools",
+    "pip",
+    "wheel",
 )
 
 # Nuitka 的 pyside6 插件会把整棵 QML 模块树和它依赖的 Qt DLL 都收进来。
@@ -209,6 +218,9 @@ def _trim_payload(target: Path) -> None:
         if not drop and norm.startswith("RinUI/") and name.endswith(".ts"):
             # 翻译源文件；运行期只读 .qm。
             drop = True
+        if not drop and "/translations/" in f"/{norm}" and name.endswith(".qm"):
+            # Qt 自带几十种语言的 .qm；本项目只面向中文用户，其余全裁。
+            drop = not name.startswith(("qt_zh", "qtbase_zh", "qtmultimedia_zh"))
         plugin_root = next(
             (prefix for prefix in ("PySide6/qt-plugins/", "PySide6/plugins/")
              if norm.startswith(prefix)),

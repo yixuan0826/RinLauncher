@@ -19,7 +19,6 @@ import subprocess
 import sys
 import threading
 import time
-import uuid
 import weakref
 from collections.abc import Callable
 from pathlib import Path
@@ -36,7 +35,7 @@ from PySide6.QtCore import (
     Signal,
     Slot,
 )
-from PySide6.QtGui import QDesktopServices, QGuiApplication, QImage
+from PySide6.QtGui import QDesktopServices, QGuiApplication
 from PySide6.QtWidgets import QFileDialog
 
 from rin_launcher import __codename__ as APP_CODENAME
@@ -48,26 +47,29 @@ from rin_launcher import (
     drives,
     ecoqos,
     logging_setup,
-    notification_registration,
     notifications,
     risk_rules,
     runtime,
     search,
     shell_tweaks,
     start_menu,
-    toast,
 )
 from rin_launcher import backups as backup_store
+from rin_launcher.config_backup import BackupMixin
+from rin_launcher.config_notify import NotifyMixin
 from rin_launcher.config_schema import (
     DEFAULT_SETTINGS,
-    NOTIFY_CATEGORIES,
-    NOTIFY_CHANNELS,
+    # 这两个是给调用方用的再导出（QML 门面、测试历来从这里取），
+    # 本模块自己不再直接使用。
+    NOTIFY_CATEGORIES,  # noqa: F401
+    NOTIFY_CHANNELS,  # noqa: F401
     _action_steps,
     _clamp_int,
     _derive_action_name,
     _new_slot,
     _slot_row,
 )
+from rin_launcher.config_thumbs import ThumbsMixin
 from rin_launcher.config_watcher import ConfigWatcher as _ConfigWatcher
 from rin_launcher.elevation import (
     is_admin,
@@ -296,8 +298,13 @@ def _default_config() -> dict[str, Any]:
 # 监听器在 config_watcher.py；ConfigManager 只在 startWatching 时用观察者。
 
 
-class ConfigManager(QObject):
-    """Loads/saves ``config.yaml`` and serves it to QML."""
+class ConfigManager(BackupMixin, NotifyMixin, ThumbsMixin, QObject):
+    """Loads/saves ``config.yaml`` and serves it to QML.
+
+    备份 / 通知 / 缩略图三块从 1.2.8 起拆在 ``config_backup`` /
+    ``config_notify`` / ``config_thumbs`` 里，以 mixin 形式组合回来 ——
+    QML 看到的接口（``@Slot`` 方法名）完全不变。
+    """
 
     showToast = Signal(str, str)
     # 整份配置换了（外部修改 / 导入 / 重置）时发这一个。
@@ -593,6 +600,12 @@ class ConfigManager(QObject):
             settings["updateChannel"] = "stable"
         if settings.get("tileSize") not in ("small", "medium", "large"):
             settings["tileSize"] = "medium"
+        # 界面缩放：0.8~1.4 之间的两位小数；写坏了回 1.0。
+        try:
+            scale = round(float(settings.get("windowScale", 1.0)), 2)
+        except (TypeError, ValueError):
+            scale = 1.0
+        settings["windowScale"] = max(0.8, min(1.4, scale))
         if settings.get("compactMode") not in ("normal", "mini"):
             # 悬浮球已下线：旧配置里的 floating 退回迷你模式，其余非法值回完整模式。
             settings["compactMode"] = (
@@ -744,135 +757,21 @@ class ConfigManager(QObject):
             self.settingsChanged.emit()
         return True
 
-    def _rotate_backups(self, keep: int = 10) -> None:
-        backup_store.rotate(self.backup_dir, self.config_file, keep)
 
     # ------------------------------------------------------------------
     # Backups (manual + 7-day automatic)
     # ------------------------------------------------------------------
-    def _create_backup(self, *, manual: bool, silent: bool = False) -> str:
-        if not self.config_file.is_file():
-            return ""
-        target = backup_store.create(self.backup_dir, self.config_file, manual=manual)
-        if target is None:
-            if not silent:
-                self.showToast.emit("备份失败，可以看看日志", "error")
-            return ""
 
-        if not manual:
-            backup_store.prune_auto(self.backup_dir, self._backup_keep())
-        self.backupChanged.emit()
-        if not silent:
-            self.showToast.emit(
-                "已创建手动备份" if manual else "已创建自动备份", "success")
-        logger.info("Created %s backup: %s", "manual" if manual else "auto", target)
-        return str(target)
 
-    def _backup_keep(self) -> int:
-        """自动备份保留份数：配置被手改坏时也不能让备份页/轮转抛异常。"""
-        return _clamp_int(
-            self._config["settings"].get("autoBackupKeep"), AUTO_BACKUP_KEEP, 1, 100)
 
-    def _backup_interval_days(self) -> int:
-        return _clamp_int(
-            self._config["settings"].get("autoBackupIntervalDays"), 7, 1, 365)
 
-    def _maybe_auto_backup(self) -> None:
-        """按设置里的间隔补一份自动备份；启动与每 6 小时各检查一次。"""
-        if not bool(self._config["settings"].get("autoBackupEnabled", True)):
-            return
-        age = backup_store.newest_age_seconds(self.backup_dir)
-        if age is not None and age < self._backup_interval_days() * 24 * 60 * 60:
-            return
-        self._create_backup(manual=False, silent=True)
 
-    @Slot(result=str)
-    def backupNow(self) -> str:
-        """手动备份一份配置，返回备份文件路径（失败为空串）。"""
-        return self._create_backup(manual=True)
 
-    @Slot(result="QVariantMap")
-    def getBackupInfo(self) -> dict[str, Any]:
-        info = backup_store.describe(self.backup_dir)
-        info.update({
-            "dir": str(self.backup_dir),
-            "autoKeep": AUTO_BACKUP_KEEP,
-            "autoEnabled": bool(self._config["settings"].get("autoBackupEnabled", True)),
-            "intervalDays": self._backup_interval_days(),
-            "keepCount": self._backup_keep(),
-        })
-        return info
-
-    @Slot()
-    def openBackupFolder(self) -> None:
-        self._reveal(self.backup_dir)
 
     # ── 备份恢复 ──────────────────────────────────────────────────────
-    @Slot(result="QVariantList")
-    def listBackups(self) -> list[dict[str, Any]]:
-        """最近的备份（手动 + 自动），按时间倒序，供设置页列表用。"""
-        return [
-            {
-                "name": entry["name"],
-                "manual": entry["manual"],
-                "size": _human_size(entry["size"]),
-                "time": entry["time"],
-            }
-            for entry in backup_store.list_entries(self.backup_dir)
-        ]
 
-    @Slot(str, result=bool)
-    def restoreBackup(self, name: str) -> bool:
-        """用指定备份覆盖配置。只认 backups 目录里的 .yaml，恢复前先兜底一份。"""
-        file_name = Path(str(name or "")).name
-        target = self.backup_dir / file_name
-        if not file_name or target.suffix != ".yaml" or not target.is_file():
-            self.showToast.emit("找不到这份备份", "warning")
-            return False
-        try:
-            with open(target, encoding="utf-8") as handle:
-                data = yaml.safe_load(handle) or {}
-        except (OSError, yaml.YAMLError):
-            logger.exception("备份无法解析: %s", target)
-            self.showToast.emit("这份备份读不出来，原配置没有改动", "error")
-            return False
-        if not isinstance(data, dict) or "launcher" not in data:
-            self.showToast.emit("这不是 Rin Launcher 的配置备份", "warning")
-            return False
-        # 先把当前配置存一份手动备份：恢复错了还能退回来。
-        self._create_backup(manual=True, silent=True)
-        candidate = self._normalize(dict(data))
-        if not self.save(candidate, changed="all"):
-            self.showToast.emit("恢复失败，原配置未改动", "error")
-            return False
-        self.applyRuntimeSettings()
-        logger.info("Restored backup %s", target.name)
-        self.showToast.emit("已恢复备份", "success")
-        return True
 
-    @Slot(str, result=bool)
-    def deleteBackup(self, name: str) -> bool:
-        file_name = Path(str(name or "")).name
-        target = self.backup_dir / file_name
-        if not file_name or target.suffix != ".yaml" or not target.is_file():
-            return False
-        try:
-            target.unlink()
-        except OSError:
-            logger.exception("Failed to delete backup %s", target)
-            self.showToast.emit("备份删不掉，可能正在被占用", "error")
-            return False
-        self.backupChanged.emit()
-        self.showToast.emit("已删除备份", "success")
-        return True
 
-    @Slot(result="QVariantMap")
-    def clearBackups(self) -> dict[str, Any]:
-        """清空全部备份；返回最新的存储占用。"""
-        removed = backup_store.clear(self.backup_dir)
-        self.backupChanged.emit()
-        self.showToast.emit(f"已删除 {removed} 份备份", "success" if removed else "info")
-        return self.getStorageUsage()
 
     # ── 日志 ──────────────────────────────────────────────────────────
     @Slot(result=str)
@@ -1553,10 +1452,15 @@ class ConfigManager(QObject):
 
     @Slot(result="QVariantMap")
     def getStartupState(self) -> dict[str, Any]:
-        """配置里期望的启动方式 + 系统里的真实状态（读缓存，绝不阻塞界面）。"""
+        """配置里期望的启动方式 + 系统里的真实状态（读缓存，绝不阻塞界面）。
+
+        ``known`` 表示系统状态是否已探测过。未探测时 ``state`` 只是回落值，
+        界面据此只显示 ``mode``、不要误报「启动项失效」。
+        """
         return {
             "mode": str(self._config["settings"].get("startupMode", "off")),
             "state": autostart.startup_state(),
+            "known": autostart.task_state_known(),
         }
 
     def _start_startup_prefetch(self) -> None:
@@ -1646,73 +1550,12 @@ class ConfigManager(QObject):
 
         threading.Thread(target=work, name="rin-startup-mode", daemon=True).start()
 
-    @Slot(str, str)
-    def notify(self, message: str, severity: str = "info") -> None:
-        """Let QML raise a toast through the same path the backend uses."""
-        self.notifyEvent("system", message, severity)
 
     # ── 通知分类 × 渠道 ──────────────────────────────────────────────
-    def attachTraySink(self, sink: Callable[[str, str], Any] | None) -> None:
-        """登记托盘气泡的出口；托盘关掉时传 None 即可。"""
-        self._tray_sink = sink
 
-    def notifyEvent(self, category: str, message: str,
-                    severity: str = "info") -> None:
-        """按「类别 × 渠道」投递一条通知。
 
-        错误与警告强制补一条应用内提示：渠道全关时用户至少还能在界面上看到。
-        托盘 / 系统通知失败都不影响应用内提示。
-        """
-        text = str(message or "").strip()
-        if not text:
-            return
-        category = category if category in NOTIFY_CATEGORIES else "system"
-        channels = dict(self._notification_channels(category))
-        if severity in ("error", "warning"):
-            channels["toast"] = True
-        if channels.get("toast"):
-            self.showToast.emit(text, severity)
-        if channels.get("tray"):
-            sink = self._tray_sink
-            if sink is not None:
-                try:
-                    sink(text, severity)
-                except Exception:
-                    logger.debug("Tray notification failed", exc_info=True)
-        if channels.get("native"):
-            toast.show("Rin Launcher", text)
 
-    def _notification_channels(self, category: str) -> dict[str, bool]:
-        return notifications.channels_for(self._config, category)
 
-    @Slot(result="QVariantMap")
-    def getNotificationSettings(self) -> dict[str, Any]:
-        """通知设置页的数据：类别列表、渠道列表，以及每个格子的当前值。"""
-        section = self._config.get("notifications")
-        values = section if isinstance(section, dict) else {}
-        categories: list[dict[str, Any]] = []
-        for key, label in NOTIFY_CATEGORIES.items():
-            channels = values.get(key) if isinstance(values.get(key), dict) else {}
-            categories.append({
-                "key": key,
-                "label": label,
-                "channels": {name: bool(channels.get(name, name == "toast"))
-                             for name in NOTIFY_CHANNELS},
-            })
-        return {
-            "categories": categories,
-            "channels": [{"key": key, "label": label}
-                         for key, label in NOTIFY_CHANNELS.items()],
-            "nativeAvailable": sys.platform == "win32",
-        }
-
-    @Slot(result="QVariantMap")
-    def registerSystemNotification(self) -> dict[str, Any]:
-        """创建带 AUMID 的开始菜单快捷方式，并立即发一条测试通知。"""
-        result = notification_registration.register(str(ASSETS_DIR / "icon.ico"))
-        self.showToast.emit(str(result.get("message") or ""),
-                            "success" if result.get("ok") else "error")
-        return result
 
     @Slot(result="QVariantMap")
     def applyShellPreferences(self) -> dict[str, Any]:
@@ -1734,22 +1577,6 @@ class ConfigManager(QObject):
                             "success" if ok else "error")
         return ok
 
-    @Slot(str, str, bool, result=bool)
-    def setNotificationChannel(self, category: str, channel: str,
-                               enabled: bool) -> bool:
-        if category not in NOTIFY_CATEGORIES or channel not in NOTIFY_CHANNELS:
-            return False
-        section = self._config.setdefault("notifications", notifications.defaults())
-        if not isinstance(section, dict):
-            section = notifications.defaults()
-            self._config["notifications"] = section
-        entry = section.setdefault(category, {"toast": True, "tray": False,
-                                              "native": False})
-        entry[channel] = bool(enabled)
-        saved = self.save(changed="settings")
-        if saved:
-            self.notificationsChanged.emit()
-        return saved
 
     # ── 风险提示 ─────────────────────────────────────────────────────
     @Slot("QVariantMap", result="QVariantMap")
@@ -2164,126 +1991,13 @@ class ConfigManager(QObject):
         # startThumbnailQueue() 启动，避免一边浏览一边抽图标卡主线程。
         self._thumb_queue = [app for app in apps if self._needs_thumb(app)]
 
-    def _attach_cached_thumbs(self, apps: list[dict[str, Any]]) -> None:
-        """把缩略图目录里已有的图直接挂到条目上（只查文件存在，不抽图）。"""
-        for app in apps:
-            if app.get("thumb"):
-                continue
-            cached = self._thumb_path(app)
-            if cached is not None and cached.is_file():
-                app["thumb"] = f"file:{cached}"
 
-    def _needs_thumb(self, app: dict[str, Any]) -> bool:
-        return not app.get("thumb")
 
-    def _thumb_path(self, app: dict[str, Any]) -> Path | None:
-        """按「来源路径 + 修改时间」算缓存键；同一个应用不会重复抽图标。"""
-        source = Path(str(app.get("source") or ""))
-        target = str(app.get("target") or "")
-        stamp = ""
-        if source.is_file():
-            try:
-                stamp = str(int(source.stat().st_mtime))
-            except OSError:
-                stamp = ""
-        raw = f"{source}|{stamp}|{target}|{app.get('icon') or ''}"
-        key = uuid.uuid5(uuid.NAMESPACE_URL, raw).hex
-        return self.thumbnail_dir / f"{key}.png"
 
-    @Slot()
-    def startThumbnailQueue(self) -> None:
-        """对话框关闭后再生缩略图：GUI 线程分批，不阻塞浏览。"""
-        if not self._thumb_queue or self._thumb_timer is not None:
-            return
-        self._thumb_timer = QTimer(self)
-        self._thumb_timer.setInterval(200)
-        self._thumb_timer.timeout.connect(self._build_thumb_batch)
-        self._thumb_timer.start()
 
-    def _build_thumb_batch(self) -> None:
-        if not self._thumb_queue:
-            if self._thumb_timer is not None:
-                self._thumb_timer.stop()
-                self._thumb_timer.deleteLater()
-                self._thumb_timer = None
-            return
-        changed = False
-        for _ in range(2):
-            if not self._thumb_queue:
-                break
-            app = self._thumb_queue.pop(0)
-            cached = self._thumb_path(app)
-            if cached is not None and cached.is_file():
-                app["thumb"] = f"file:{cached}"
-                changed = True
-                continue
-            key = self._make_thumb(app, cached)
-            if key:
-                app["thumb"] = key
-                changed = True
-        if changed:
-            self._start_menu_view = None
-            self.startMenuAppsChanged.emit()
 
-    def _thumb_candidate(self, raw: str) -> Path | None:
-        """把条目里的路径落成真实文件；``wsl.exe`` 这类裸命令走 PATH 解析。"""
-        text = str(raw or "").strip().removeprefix("file:")
-        if not text:
-            return None
-        path = Path(text)
-        if path.is_file():
-            return path
-        found = shutil.which(text)
-        return Path(found) if found else None
 
-    @staticmethod
-    def _save_thumbnail(origin: Path, target: Path) -> bool:
-        """缩略图统一落成 PNG；小于 128 的源图放大，避免高分屏二次模糊。"""
-        image = QImage(str(origin))
-        if not image.isNull():
-            if image.width() < 128 or image.height() < 128:
-                image = image.scaled(
-                    128, 128, Qt.KeepAspectRatio, Qt.SmoothTransformation)
-            return image.save(str(target), "PNG")
-        try:
-            shutil.copy2(origin, target)
-            return True
-        except OSError:
-            logger.debug("缩略图缓存失败: %s", origin, exc_info=True)
-            return False
 
-    def _make_thumb(self, app: dict[str, Any], target: Path | None) -> str:
-        if target is None:
-            return ""
-        icon = str(app.get("icon") or "")
-        origin: Path | None = None
-        temporary = False
-        # 现成图片优先（UWP 包清单图标、WSA 的 IconLocation）。
-        if icon.startswith("file:"):
-            origin = self._thumb_candidate(icon)
-        # 没有图片就从快捷方式 / 目标程序里抽：extract() 内部会依次试
-        # IconLocation → 快捷方式本身 → 目标，覆盖 lnk / wsa / wsl。
-        if origin is None:
-            for candidate in (app.get("source"), app.get("target")):
-                path = self._thumb_candidate(str(candidate or ""))
-                if path is None:
-                    continue
-                extracted = self._icons.extract(str(path), notify=False)
-                if extracted:
-                    origin = Path(extracted.removeprefix("file:"))
-                    temporary = True
-                    break
-        if origin is None:
-            return ""
-        try:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            if not self._save_thumbnail(origin, target):
-                return ""
-        finally:
-            # 只有「为了缓存临时抽出来」的图标才删；用户图标库里的原图必须保留。
-            if temporary and origin.parent == self.icon_dir and origin != target:
-                origin.unlink(missing_ok=True)
-        return f"file:{target}"
 
     @Slot(str, result="QVariantMap")
     def parseShortcut(self, path: str) -> dict:

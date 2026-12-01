@@ -106,6 +106,8 @@ Window {
     property var usbDevices: []
     // 全局磁贴尺寸档位：small / medium / large。
     property string tileSizeMode: "medium"
+    // 界面缩放系数（设置 → 窗口 → 界面缩放）。
+    property real uiScale: 1.0
     // 面板 + 存储行的内容签名：一致就不重建格子，避免每 2.5 秒闪一下。
     property string slotsSignature: ""
 
@@ -113,9 +115,12 @@ Window {
         if (typeof ConfigManager === "undefined" || !ConfigManager) {
             return
         }
-        var value = String(ConfigManager.getSettings().tileSize || "medium")
+        var settings = ConfigManager.getSettings()
+        var value = String(settings.tileSize || "medium")
         tileSizeMode = ["small", "medium", "large"].indexOf(value) >= 0
             ? value : "medium"
+        var scale = Number(settings.windowScale || 1.0)
+        uiScale = Math.max(0.8, Math.min(1.4, isFinite(scale) ? scale : 1.0))
     }
 
     // 小窗只发信号，窗口切换 / 退出这类跨窗口的活儿统一交给 Python 决定。
@@ -302,6 +307,7 @@ Window {
                 Layout.minimumHeight: 104
                 slots: compact.panelSlots
                 sizeMode: compact.tileSizeMode
+                scaleFactor: compact.uiScale
                 onActivated: compact.runSlot(slot)
                 onContextMenuRequested: function (slot, x, y) {
                     if (compactMenu.visible) {

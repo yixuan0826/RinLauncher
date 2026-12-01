@@ -5,7 +5,7 @@ import RinUI
 
 import "../components"
 
-// 「关于与鸣谢」分类的内容：版本卡、运行环境、鸣谢与许可证。
+// 「关于与鸣谢」分类的内容：版本卡、运行环境、诊断信息、鸣谢与许可证。
 ColumnLayout {
     id: aboutSection
 
@@ -13,38 +13,41 @@ ColumnLayout {
 
     readonly property string repoUrl: "https://github.com/yixuan0826/RinLauncher"
 
-    // (组件, 许可证, 链接)
+    // (组件, 许可证, 链接, 说明)
     readonly property var components: [
         {"name": "RinUI", "license": "MIT",
-         "url": "https://github.com/RinLit-233-shiroko/Rin-UI"},
+         "url": "https://github.com/RinLit-233-shiroko/Rin-UI",
+         "note": "Fluent Design 风格的 QML 控件库，随发布包附带"},
         {"name": "Lawnicons", "license": "Apache-2.0",
-         "url": "https://github.com/LawnchairLauncher/lawnicons"},
+         "url": "https://github.com/LawnchairLauncher/lawnicons",
+         "note": "随包附带的通用图标，为适配 Qt 补过 viewBox"},
         {"name": "Fluent UI System Icons", "license": "MIT",
-         "url": "https://github.com/microsoft/fluentui-system-icons"},
+         "url": "https://github.com/microsoft/fluentui-system-icons",
+         "note": "界面里的字体图标，随 RinUI 提供"},
         {"name": "PySide6 / Qt", "license": "LGPL-3.0",
-         "url": "https://www.qt.io/qt-for-python"}
+         "url": "https://www.qt.io/qt-for-python",
+         "note": "Python 的 Qt 绑定与运行时"}
     ]
 
     Layout.fillWidth: true
     spacing: 16
 
     // ── 主卡片 ──
-    // 高度跟着内容走：写死 112 时，「名称 + 版本」「开发代号」「两个按钮」三行
-    // 会被卡片底边裁掉一截（1.1.7 加代号那一行之后就露出来了）。
+    // 高度跟着内容走：写死数字时，加上一行说明或多一行按钮就会被卡片底边裁掉。
     Frame {
         Layout.fillWidth: true
-        Layout.preferredHeight: mainRow.implicitHeight + 36
+        Layout.preferredHeight: mainRow.implicitHeight + 40
 
         RowLayout {
             id: mainRow
             anchors.fill: parent
-            anchors.margins: 18
-            spacing: 18
+            anchors.margins: 20
+            spacing: 20
 
             AppIcon {
                 Layout.alignment: Qt.AlignVCenter
                 iconKey: "url:" + Qt.resolvedUrl("../../assets/icon.png")
-                iconSize: 56
+                iconSize: 64
             }
 
             ColumnLayout {
@@ -70,10 +73,10 @@ ColumnLayout {
                 }
 
                 Text {
-                    visible: String(aboutSection.runtime.codename || "").length > 0
-                    typography: Typography.Caption
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
                     color: Theme.currentTheme.colors.textSecondaryColor
-                    text: qsTr("开发代号 %1").arg(aboutSection.runtime.codename || "")
+                    text: qsTr("常驻桌面右下角的启动台小窗，配独立的启动台编辑窗口与设置窗口。")
                 }
 
                 RowLayout {
@@ -101,10 +104,10 @@ ColumnLayout {
         title: qsTr("运行环境")
 
         FormRow {
-            label: qsTr("构建通道")
+            label: qsTr("程序版本")
             Text {
                 color: Theme.currentTheme.colors.textColor
-                text: aboutSection.runtime.branch || "Release"
+                text: aboutSection.runtime.version || "-"
             }
         }
         FormRow {
@@ -131,22 +134,6 @@ ColumnLayout {
             }
         }
         FormRow {
-            label: qsTr("Windows Build")
-            Text {
-                color: Theme.currentTheme.colors.textColor
-                text: aboutSection.runtime.windowsBuild || "-"
-            }
-        }
-        FormRow {
-            label: qsTr("诊断信息")
-            description: qsTr("复制版本、运行时和路径，方便反馈问题")
-            Button {
-                text: qsTr("复制")
-                icon.name: "ic_fluent_copy_20_regular"
-                onClicked: ConfigManager.copyDiagnostics()
-            }
-        }
-        FormRow {
             label: qsTr("配置目录")
             Text {
                 Layout.fillWidth: true
@@ -163,17 +150,105 @@ ColumnLayout {
         }
     }
 
+    // ── 诊断信息 ──
+    // 排查启动路径用的字段（Exe / 安装目录 / 自启动）默认收起：日常看关于页
+    // 只需要版本和许可，展开才看路径，免得把整页撑长。
+    SettingsGroup {
+        iconKey: "ic_fluent_bug_20_regular"
+        title: qsTr("诊断信息")
+
+        Expander {
+            objectName: "aboutDiagnostics"
+            Layout.fillWidth: true
+            // 内边距和行距跟 SettingsGroup 的卡片对齐，展开后不会挤成一坨。
+            contentPadding: 12
+            contentSpacing: 12
+            text: qsTr("启动与路径详情")
+            expanded: false
+
+            FormRow {
+                label: qsTr("构建通道")
+                Text {
+                    color: Theme.currentTheme.colors.textColor
+                    text: aboutSection.runtime.branch || "Release"
+                }
+            }
+            FormRow {
+                label: qsTr("开发代号")
+                Text {
+                    color: Theme.currentTheme.colors.textColor
+                    text: aboutSection.runtime.codename || "-"
+                }
+            }
+            FormRow {
+                label: qsTr("Windows Build")
+                Text {
+                    color: Theme.currentTheme.colors.textColor
+                    text: aboutSection.runtime.windowsBuild || "-"
+                }
+            }
+            FormRow {
+                label: qsTr("Exe")
+                Text {
+                    Layout.fillWidth: true
+                    wrapMode: Text.NoWrap
+                    elide: Text.ElideMiddle
+                    horizontalAlignment: Text.AlignRight
+                    color: Theme.currentTheme.colors.textSecondaryColor
+                    text: aboutSection.runtime.executable || "-"
+                }
+            }
+            FormRow {
+                label: qsTr("安装目录")
+                Text {
+                    Layout.fillWidth: true
+                    wrapMode: Text.NoWrap
+                    elide: Text.ElideMiddle
+                    horizontalAlignment: Text.AlignRight
+                    color: Theme.currentTheme.colors.textSecondaryColor
+                    text: aboutSection.runtime.appDir || "-"
+                }
+            }
+            FormRow {
+                label: qsTr("自启动")
+                Text {
+                    color: Theme.currentTheme.colors.textColor
+                    text: qsTr("%1（系统 %2）")
+                        .arg(aboutSection.runtime.startupMode || "off")
+                        .arg(aboutSection.runtime.startupState || "-")
+                }
+            }
+            FormRow {
+                label: qsTr("诊断文本")
+                description: qsTr("版本、路径与启动方式，反馈问题时一起附上")
+                Button {
+                    text: qsTr("复制")
+                    icon.name: "ic_fluent_copy_20_regular"
+                    onClicked: ConfigManager.copyDiagnostics()
+                }
+            }
+        }
+    }
+
     // ── 鸣谢与许可证 ──
     SettingsGroup {
         iconKey: "ic_fluent_certificate_20_regular"
         title: qsTr("鸣谢与许可证")
+
+        Text {
+            Layout.fillWidth: true
+            wrapMode: Text.Wrap
+            color: Theme.currentTheme.colors.textSecondaryColor
+            text: qsTr("Rin Launcher 以 MIT 许可证发布。下面这些项目直接或间接地撑起了它，"
+                       + "在此逐一致谢。")
+        }
 
         Repeater {
             model: aboutSection.components
 
             delegate: Frame {
                 Layout.fillWidth: true
-                implicitHeight: 44
+                implicitHeight: 56
 
                 RowLayout {
                     anchors.fill: parent
@@ -181,12 +256,26 @@ ColumnLayout {
                     anchors.rightMargin: 12
                     spacing: 10
 
-                    Text {
+                    ColumnLayout {
                         Layout.fillWidth: true
-                        wrapMode: Text.NoWrap
-                        elide: Text.ElideRight
-                        color: Theme.currentTheme.colors.textColor
-                        text: modelData.name
+                        Layout.minimumWidth: 80
+                        spacing: 0
+
+                        Text {
+                            Layout.fillWidth: true
+                            wrapMode: Text.NoWrap
+                            elide: Text.ElideRight
+                            color: Theme.currentTheme.colors.textColor
+                            text: modelData.name
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            wrapMode: Text.NoWrap
+                            elide: Text.ElideRight
+                            typography: Typography.Caption
+                            color: Theme.currentTheme.colors.textSecondaryColor
+                            text: modelData.note
+                        }
                     }
 
                     Text {
@@ -218,7 +307,11 @@ ColumnLayout {
             wrapMode: Text.Wrap
             typography: Typography.Caption
             color: Theme.currentTheme.colors.textSecondaryColor
-            text: qsTr("其他依赖：pycaw、comtypes、pywinrt、PyYAML、pynput、watchdog、pywin32。")
+            text: qsTr("其他依赖：pycaw、comtypes、pywinrt（MIT）、PyYAML（MIT）、"
+                       + "pypinyin（MIT）、darkdetect（MIT）、pynput（LGPL-3.0）、"
+                       + "watchdog（Apache-2.0）、pywin32（PSF-2.0）。Lawnicons 的图标为适配 Qt "
+                       + "做过修改（补 viewBox），已按 Apache-2.0 §4(b) 在 "
+                       + "assets/icons/lawnicons/NOTICE 中标注。")
         }
     }
 

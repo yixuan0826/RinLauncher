@@ -162,6 +162,34 @@ def _log_runtime_info() -> None:
             "launch=%s app_dir=%s", target, info["appDir"])
 
 
+def _install_bundled_font() -> None:
+    """把随包的 MiSans L3 注册成界面字体。
+
+    RinUI 的 ``utils.qml`` 把字体族硬编码成 ``Microsoft YaHei``，只设
+    ``QApplication`` 默认字体不会生效 —— 还得给这些族名挂替换表。
+    取不到字体文件时保持系统字体，不报错。
+    """
+    from PySide6.QtGui import QFont, QFontDatabase
+
+    path = runtime.bundle_root() / "assets" / "fonts" / "MiSans-L3.otf"
+    if not path.is_file():
+        logger.warning("内置字体缺失，沿用系统字体：%s", path)
+        return
+    font_id = QFontDatabase.addApplicationFont(str(path))
+    families = QFontDatabase.applicationFontFamilies(font_id) if font_id >= 0 else []
+    if not families:
+        logger.warning("内置字体加载失败，沿用系统字体：%s", path)
+        return
+    family = families[0]
+    # RinUI 与项目内 QML 里出现过的字体族名都映射过去。
+    for alias in ("Microsoft YaHei", "Segoe UI", "Segoe UI Variable"):
+        QFont.insertSubstitution(alias, family)
+    app_font = QApplication.font()
+    app_font.setFamily(family)
+    QApplication.setFont(app_font)
+    logger.info("内置字体已加载：%s <- %s", family, path.name)
+
+
 class Launcher:
     """Owns the windows plus the OS-level pieces (tray, hotkey, window flags)."""
 
@@ -957,6 +985,7 @@ def main() -> int:
 
     launcher = Launcher(app)
     _setup_logging(launcher.config_manager)
+    _install_bundled_font()
     _log_runtime_info()
     _install_qml_logging()
     launcher.log_startup_notes()

@@ -18,6 +18,8 @@ Item {
     property int capacity: 10
     // 全局三档：small / medium / large。
     property string sizeMode: "medium"
+    // 界面缩放系数（设置 → 窗口 → 界面缩放），只放大格子与字号。
+    property real scaleFactor: 1.0
     // Fluent 2 的 8px 间距节奏：行之间、格子之间都取 8。
     property int gap: 8
 
@@ -31,8 +33,10 @@ Item {
     readonly property int rows: shownCount === 0 ? 0
         : Math.ceil(shownCount / perLine)
     // 档位对应的目标边长；「中」= 76 与 1.1.6 的默认观感一致。
-    readonly property real targetTile: sizeMode === "small" ? 56
-                                     : sizeMode === "large" ? 88 : 76
+    // 缩放系数只乘目标边长，实际边长仍受可用宽度约束。
+    readonly property real targetTile: (sizeMode === "small" ? 56
+                                      : sizeMode === "large" ? 88 : 76)
+                                      * Math.max(0.8, Math.min(1.4, panel.scaleFactor))
     readonly property real tileSize: shownCount === 0 ? 0
         : Math.max(36, Math.min(targetTile,
                                 Math.floor((width - (perLine - 1) * gap) / perLine)))

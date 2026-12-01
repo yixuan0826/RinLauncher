@@ -258,12 +258,16 @@ Item {
                 FormRow {
                     label: qsTr("安装清单")
                     description: pageRoot.updater
-                        ? (pageRoot.updater.installationStatus
-                           || qsTr("检查程序文件是否与 install-manifest.json 一致"))
+                        ? (pageRoot.updater.checking
+                           ? qsTr("正在校验… %1%").arg(
+                                 Math.round(pageRoot.updater.checkProgress * 100))
+                           : (pageRoot.updater.installationStatus
+                              || qsTr("检查程序文件是否与 install-manifest.json 一致")))
                         : ""
                     Button {
                         text: qsTr("检查")
                         icon.name: "ic_fluent_checkmark_circle_20_regular"
+                        enabled: pageRoot.updater ? !pageRoot.updater.checking : false
                         onClicked: {
                             if (pageRoot.updater) {
                                 pageRoot.updater.checkInstallation()

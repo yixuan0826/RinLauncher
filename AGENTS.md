@@ -1,6 +1,7 @@
 # AGENTS.md — Rin Launcher 接手指南
 
-> 面向下一位接手的 AI / 工程师。最后更新：2026-11-24，基线 `v1.2.7-pre`（commit `6ec2810`）。
+> 面向下一位接手的 AI / 工程师。最后更新：2026-11-30，基线 `v1.2.8-pre`（commit 见 `git log`）。
+> 发布形态已定案：只有便携 zip，无安装器、无签名（见第 2 节）。
 > 先读完本文件再动代码。规则优先级：用户当场指令 > 本文件 > 个人偏好。
 > 不确定就查代码 / 官方文档，不要凭记忆断言。
 
@@ -20,16 +21,20 @@ Rin Launcher 是 Windows 10/11 的启动台：常驻右下角的小窗、托盘�
 1. **发布资产只能是 `RinLauncher.zip`**。更新器按这个文件名找资产；改名会
    直接让自动更新失效。zip 根目录必须能解出 `RinLauncher.exe`、`qml/`、
    `assets/`、`RinUI/`、Qt 运行库、`install-manifest.json`、`repair.ps1`。
-2. **1.3.0 之前保持预发布**：tag 用 `vX.Y.Z-pre`，Release 必须
-   `prerelease=true`、`make_latest=false`，不做安装器、不签名。SmartScreen
-   提示是预期行为，不要用自签名证书“修”它。
+2. **不做安装器、不做代码签名（2026-11-30 定案，长期有效）**：发布形态只有
+   便携 `RinLauncher.zip`，不提供安装器；不做代码签名，自签名也不行。
+   SmartScreen 提示是**永久**预期行为，不要在代码里想办法绕过。`1.3.0` 起进
+   稳定线：`vX.Y.Z` tag 配 `prerelease=false`、`make_latest=true`；需要预览
+   时仍用 `vX.Y.Z-pre` 配 `prerelease=true`、`make_latest=false`。
+   信任根是 GitHub 账号本身：更新器的 digest 取自 Release API，镜像只换下载
+   URL，所以镜像污染拦得住、仓库被攻破拦不住 —— 不要把它说成「验证发布者」。
 3. **版本号单一来源**：只改 `rin_launcher/__init__.py` 的 `__version__`。
    构建时 Windows 文件版本由 `scripts/build_nuitka.py` 把 `1.2.7-pre` 转成
    `1.2.7.0`；Release 版本从 git tag 取。不要在别处再写死版本号。
 4. **Nuitka + UPX 策略**：只对主 exe 执行 `upx --best`。不要压 Qt DLL /
    插件：实测冷启动会从约 1.05 s 退化到约 2.2 s，已明确拒绝。
-5. **zip 体积门禁 55 MiB**（CI 用 PowerShell 的 1 MB = 1,048,576 B）。
-   当前 57,172,467 B（54.52 MiB），空间很紧；新增依赖前先估算。
+5. **zip 体积门禁 75 MiB**（CI 用 PowerShell 的 1 MB = 1,048,576 B）。
+   1.2.8 起内置 MiSans L3 字体（otf 14.05 MB），门禁从 55 提到 75 MiB；新增依赖前先估算。
 6. **不要随手改更新载荷结构 / `appmodset.conf` 语义 / 单实例协议**。
    这些牵一发动全身；要改必须同时更新 `updater.py`、`app_mode.py`、
    `install-manifest.json` 生成逻辑、测试与文档。
@@ -42,7 +47,10 @@ Rin Launcher 是 Windows 10/11 的启动台：常驻右下角的小窗、托盘�
 rin_launcher/
   __init__.py          __version__ / APP_CODENAME 的唯一来源
   main.py              入口；启动模式、单实例、窗口创建、退出
-  config_manager.py    配置读写、设置 QML 接口、重启入口、备份/存储
+  config_manager.py    配置读写、设置 QML 接口、重启入口、存储 / 槽位
+  config_backup.py     备份 / 恢复 / 清理（ConfigManager 的 mixin）
+  config_notify.py     通知类别 × 渠道（mixin）
+  config_thumbs.py     开始菜单缩略图队列（mixin）
   app_mode.py          appmodset.conf 解析 / 写入 / 优先级
   updater.py           检查、下载、安装、回滚、更新脚本
   elevation.py         UAC、开机自启、重启辅助脚本
@@ -252,8 +260,9 @@ CI”时，不要花时间在本地压冻结包，但仍应跑源码级测试 / 
 发布前逐项确认：
 
 - [ ] `rin_launcher/__init__.py` 的 `__version__` 是目标版本。
-- [ ] `CHANGELOG.md` 新标题严格为
-      `## X.Y.Z-pre（说明）— YYYY-MM-DD`（Release 用正则按版本截取）。
+- [ ] `CHANGELOG.md` 新标题严格为 `## X.Y.Z（说明）— YYYY-MM-DD`（稳定版，如
+      `## 1.3.0（…）— 2026-12-05`）或 `## X.Y.Z-pre（说明）— YYYY-MM-DD`
+      （预发布）。Release 用正则按版本截取，括号内的说明不可省。
 - [ ] `README.md` 当前版本、构建说明里的版本、版本记录。
 - [ ] `ROADMAP.md` 当前开发线与本次已完成项。
 - [ ] 行为 / 构建变化涉及的 `docs/*.md`。
@@ -284,7 +293,18 @@ git push origin v1.2.7-pre
 
 tag 必须匹配 `^v\d+\.\d+\.\d+(-[0-9A-Za-z][0-9A-Za-z.-]*)?$`，否则
 Validate tag 会直接失败。`-pre` 结尾会自动 `prerelease=true`、
-`make_latest=false`。
+`make_latest=false`；不带后缀的 `vX.Y.Z` 是稳定版，会走
+`prerelease=false`、`make_latest=true`。
+
+发布 1.3.0 时同时要做：
+
+```powershell
+# 1) rin_launcher/__init__.py 的 __version__ 去掉 -pre
+# 2) CHANGELOG 顶层段落改成 ## 1.3.0（…）— YYYY-MM-DD
+# 3) README 的「当前版本」与版本记录同步
+git tag v1.3.0
+git push origin v1.3.0
+```
 
 ### 9.3 监控 Release
 
@@ -319,10 +339,12 @@ $rel.assets | Select-Object name, size, digest
 
 必须确认：
 
-- `prerelease=true`、`draft=false`，且不是 Latest；
+- 预发布：`prerelease=true`、`draft=false`，且不是 Latest；
+  稳定版（1.3.0 起）：`prerelease=false`、`make_latest=true`；
 - 资产唯一且名为 `RinLauncher.zip`；
-- `size` 未超过 55 MiB 门禁；
-- `digest` 以 `sha256:` 开头，记录到交付说明；
+- `size` 未超过 75 MiB 门禁；
+- `digest` 以 `sha256:` 开头，记录到交付说明（稳定版还要写进 Release body，
+  无签名时这是用户唯一能自查的东西）；
 - Release body 是 CHANGELOG 对应版本段落，中文正常。
 
 ### 9.5 失败处理
@@ -351,7 +373,7 @@ $rel.assets | Select-Object name, size, digest
 7. **QML 图标名不存在时是空白**，不是报错；只用已验证的 `ic_fluent_*`。
 8. **设置标题与卡片宽度公式不一致**会产生 8 px 错位；改一边必须改另一边。
 9. **更新器只认 `RinLauncher.zip`**；Release 不要加第二个 zip 或改资产名。
-10. **zip 体积门禁很紧**（当前 54.52 / 55 MiB），新增依赖前先看产物。
+10. **zip 体积门禁 75 MiB**（字体占 14 MB），新增依赖前先看产物。
 11. **qmllint 的 warning 走 stderr**；CI 必须通过
     `scripts/lint_qml.py`，不要用 PowerShell 直接循环调用。
 12. **本地根目录会生成 `appmodset.conf`**（源码探针 / 首次运行）；
@@ -415,12 +437,16 @@ $rel.assets | Select-Object name, size, digest
 1. 更新到 1.2.7 后看启动日志的 `Runtime:` 行，确认 `exe` / `launchTarget`
    都是安装目录的 `RinLauncher.exe`；再在设置里重新选择一次「管理员自启动」。
 2. 真机点一次「重启」「重启到恢复模式」「继续使用」，确认 GUI 端到端。
-3. 1.3.0 前决定是否做 Inno Setup 安装器与代码签名；不做则继续便携 zip。
-4. 若支持 Program Files 安装，数据目录 `appmodset.conf` 覆盖已前移到单实例
-   判断之前（1.2.6-pre）；后续只需补测试。
-5. 关注 zip 体积；新增依赖后先跑 CI 体积门禁。
-6. Win10 22H2 用同版本冻结包复测一次小窗 / 菜单圆角与材质。
-7. 更新器 / 恢复模式的新改动优先补纯逻辑测试，避免测试里真弹 UAC。
+3. 安装器与代码签名**已定案不做**（2026-11-30），不要再把它们当待决策项。
+   1.3.0 的收尾清单见 `ROADMAP.md`「1.3.0 收尾（P0）」。
+4. Program Files 正式支持**取消**；但数据目录 `appmodset.conf` 覆盖机制要
+   留着 —— 便携 zip 解压到只读位置（U 盘、共享盘、受控目录）时仍需要它。
+5. 升级前必须查安装目录可写性：便携版可能被解压到任何地方，
+   `canInstall` 只看「已下载 + 打包运行 + 文件在」会给出误导性的「可安装」，
+   详见 `ROADMAP.md` 收尾清单。
+6. 关注 zip 体积；新增依赖后先跑 CI 体积门禁。
+7. Win10 22H2 用同版本冻结包复测一次小窗 / 菜单圆角与材质。
+8. 更新器 / 恢复模式的新改动优先补纯逻辑测试，避免测试里真弹 UAC。
 
 ## 12. 交付格式
 
