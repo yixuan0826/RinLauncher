@@ -162,32 +162,57 @@ def _log_runtime_info() -> None:
             "launch=%s app_dir=%s", target, info["appDir"])
 
 
+BUNDLED_FONT_FILES = (
+    "MiSans-Regular.otf",
+    "MiSans-Demibold.otf",
+    "MiSans-Bold.otf",
+)
+
+
 def _install_bundled_font() -> None:
-    """把随包的 MiSans L3 注册成界面字体。
+    """把随包的 MiSans 三个字重注册成界面字体。
 
     RinUI 的 ``utils.qml`` 把字体族硬编码成 ``Microsoft YaHei``，只设
     ``QApplication`` 默认字体不会生效 —— 还得给这些族名挂替换表。
-    取不到字体文件时保持系统字体，不报错。
+    缺文件时跳过该字重，全缺就沿用系统字体，不报错。
     """
     from PySide6.QtGui import QFont, QFontDatabase
 
-    path = runtime.bundle_root() / "assets" / "fonts" / "MiSans-L3.otf"
-    if not path.is_file():
-        logger.warning("内置字体缺失，沿用系统字体：%s", path)
-        return
-    font_id = QFontDatabase.addApplicationFont(str(path))
-    families = QFontDatabase.applicationFontFamilies(font_id) if font_id >= 0 else []
+    font_dir = runtime.bundle_root() / "assets" / "fonts"
+    families: list[str] = []
+    loaded = 0
+    missing: list[str] = []
+    for name in BUNDLED_FONT_FILES:
+        path = font_dir / name
+        if not path.is_file():
+            missing.append(name)
+            continue
+        font_id = QFontDatabase.addApplicationFont(str(path))
+        registered = QFontDatabase.applicationFontFamilies(font_id) if font_id >= 0 else []
+        if not registered:
+            missing.append(name)
+            continue
+        loaded += 1
+        for family in registered:
+            if family not in families:
+                families.append(family)
     if not families:
-        logger.warning("内置字体加载失败，沿用系统字体：%s", path)
+        logger.warning("内置字体全部加载失败，沿用系统字体：%s", font_dir)
         return
+    if missing:
+        logger.warning("内置字体缺字重，只用了已加载的：%s", ", ".join(missing))
     family = families[0]
     # RinUI 与项目内 QML 里出现过的字体族名都映射过去。
     for alias in ("Microsoft YaHei", "Segoe UI", "Segoe UI Variable"):
         QFont.insertSubstitution(alias, family)
     app_font = QApplication.font()
     app_font.setFamily(family)
+    # MiSans 的 OS/2 usWeightClass 是 330 / 450 / 630，不是标准的 400 / 600 / 700。
+    # 默认请求 400 时 Qt 会把它判给 Demibold，整片正文都会变粗；压到 330 才拿回
+    # Regular。QML 里没写 weight 的 Text 继承的就是这个值。
+    app_font.setWeight(QFont.Weight(330))
     QApplication.setFont(app_font)
-    logger.info("内置字体已加载：%s <- %s", family, path.name)
+    logger.info("内置字体已加载：%s（%d 个字重文件，正文 weight=330）", family, loaded)
 
 
 class Launcher:

@@ -5,14 +5,16 @@ import RinUI
 
 // 迷你模式：单行工具条（前三个面板格 + 存储 + U 盘 + 更多）。
 //
-// 整条是胶囊：外层窗口高度 56，内部卡片 44 高、圆角取半高。没有设备时
-// U 盘卡置灰但不隐藏，位置保持稳定。
+// 整条是胶囊：外层窗口高度由 CompactWindow 按缩放算，内部卡片取窗口高度减去
+// 上下留白，圆角取卡片半高。没有设备时 U 盘卡置灰但不隐藏，位置保持稳定。
 Item {
     id: root
 
     property var panelSlots: []
     property var storage: ({})
     property var usbDevices: []
+    // 界面缩放系数，由 CompactWindow 传入。
+    property real scaleFactor: 1.0
 
     signal slotActivated(var slot)
     signal slotContextRequested(var slot, real x, real y)
@@ -22,21 +24,27 @@ Item {
     // 传的是锚点 item：菜单要靠它算屏幕坐标。
     signal moreRequested(var anchor)
 
+    readonly property int gap: Math.round(6 * root.scaleFactor)
+    readonly property int cardSide: Math.round(44 * root.scaleFactor)
+    readonly property int cardRadius: Math.round(22 * root.scaleFactor)
+    readonly property int iconPx: Math.round(20 * root.scaleFactor)
+    readonly property int captionPx: Math.round(
+        Theme.currentTheme.typography.captionSize * root.scaleFactor)
+
     RowLayout {
         anchors.fill: parent
-        anchors.margins: 6
-        spacing: 6
+        anchors.margins: root.gap
+        spacing: root.gap
 
         // 前三个固定应用：只显示图标，不显示文字。
         Repeater {
             model: root.panelSlots.slice(0, 3)
 
             delegate: Frame {
-                Layout.preferredWidth: 44
-                Layout.preferredHeight: 44
+                Layout.preferredWidth: root.cardSide
+                Layout.preferredHeight: root.cardSide
                 padding: 0
-                // 迷你条整体是胶囊，内部 44 高的卡片直接取半高做圆角。
-                radius: 22
+                radius: root.cardRadius
                 border.width: 0
                 color: miniMouse.containsMouse
                     ? Theme.currentTheme.colors.subtleSecondaryColor
@@ -45,7 +53,7 @@ Item {
                 AppIcon {
                     anchors.centerIn: parent
                     iconKey: modelData.icon || "ic_fluent_apps_20_regular"
-                    iconSize: 22
+                    iconSize: Math.round(22 * root.scaleFactor)
                     tint: Theme.currentTheme.colors.textColor
                     placeholder: "ic_fluent_apps_20_regular"
                 }
@@ -73,10 +81,10 @@ Item {
 
         // 固定存储位置：与 Wi-Fi 开关同样的卡片样式。
         Frame {
-            Layout.preferredWidth: 96
-            Layout.preferredHeight: 44
+            Layout.preferredWidth: Math.round(96 * root.scaleFactor)
+            Layout.preferredHeight: root.cardSide
             padding: 0
-            radius: 22
+            radius: root.cardRadius
             border.width: 0
             color: storageMouse.containsMouse
                 ? Theme.currentTheme.colors.subtleSecondaryColor
@@ -84,16 +92,16 @@ Item {
 
             RowLayout {
                 anchors.fill: parent
-                anchors.leftMargin: 8
-                anchors.rightMargin: 8
-                anchors.topMargin: 4
-                anchors.bottomMargin: 4
-                spacing: 6
+                anchors.leftMargin: root.gap
+                anchors.rightMargin: root.gap
+                anchors.topMargin: Math.round(4 * root.scaleFactor)
+                anchors.bottomMargin: Math.round(4 * root.scaleFactor)
+                spacing: root.gap
 
                 AppIcon {
                     Layout.alignment: Qt.AlignVCenter
                     iconKey: "ic_fluent_storage_20_regular"
-                    iconSize: 20
+                    iconSize: root.iconPx
                     tint: Theme.currentTheme.colors.textColor
                 }
                 ColumnLayout {
@@ -103,15 +111,15 @@ Item {
                     Text {
                         Layout.fillWidth: true
                         elide: Text.ElideRight
-                        font.pixelSize: Theme.currentTheme.typography.captionSize
-                        font.weight: Font.DemiBold
+                        font.pixelSize: root.captionPx
+                        font.weight: 450   // Demibold
                         color: Theme.currentTheme.colors.textColor
                         text: root.storage.label || qsTr("存储")
                     }
                     Text {
                         Layout.fillWidth: true
                         elide: Text.ElideRight
-                        font.pixelSize: Theme.currentTheme.typography.captionSize - 1
+                        font.pixelSize: root.captionPx - 1
                         color: Theme.currentTheme.colors.textSecondaryColor
                         // 卡片只有 96px：副标题只放容量数字，「剩余」交给上方的
                         // ToolTip，否则整句会被省略号吃掉后半段。
@@ -143,10 +151,10 @@ Item {
 
         // U 盘快捷开关：没有设备时置灰禁用，不隐藏，位置稳定。
         Frame {
-            Layout.preferredWidth: 96
-            Layout.preferredHeight: 44
+            Layout.preferredWidth: Math.round(96 * root.scaleFactor)
+            Layout.preferredHeight: root.cardSide
             padding: 0
-            radius: 22
+            radius: root.cardRadius
             border.width: 0
             opacity: root.usbDevices.length > 0 ? 1 : 0.55
             color: usbMouse.containsMouse && root.usbDevices.length > 0
@@ -155,16 +163,16 @@ Item {
 
             RowLayout {
                 anchors.fill: parent
-                anchors.leftMargin: 8
-                anchors.rightMargin: 8
-                anchors.topMargin: 4
-                anchors.bottomMargin: 4
-                spacing: 6
+                anchors.leftMargin: root.gap
+                anchors.rightMargin: root.gap
+                anchors.topMargin: Math.round(4 * root.scaleFactor)
+                anchors.bottomMargin: Math.round(4 * root.scaleFactor)
+                spacing: root.gap
 
                 AppIcon {
                     Layout.alignment: Qt.AlignVCenter
                     iconKey: "ic_fluent_usb_plug_20_regular"
-                    iconSize: 20
+                    iconSize: root.iconPx
                     tint: Theme.currentTheme.colors.textColor
                 }
                 ColumnLayout {
@@ -174,8 +182,8 @@ Item {
                     Text {
                         Layout.fillWidth: true
                         elide: Text.ElideRight
-                        font.pixelSize: Theme.currentTheme.typography.captionSize
-                        font.weight: Font.DemiBold
+                        font.pixelSize: root.captionPx
+                        font.weight: 450   // Demibold
                         color: Theme.currentTheme.colors.textColor
                         text: root.usbDevices.length > 0
                             ? (root.usbDevices[0].name || qsTr("U 盘"))
@@ -184,7 +192,7 @@ Item {
                     Text {
                         Layout.fillWidth: true
                         elide: Text.ElideRight
-                        font.pixelSize: Theme.currentTheme.typography.captionSize - 1
+                        font.pixelSize: root.captionPx - 1
                         color: Theme.currentTheme.colors.textSecondaryColor
                         text: root.usbDevices.length > 0
                             ? String(root.usbDevices[0].free || "?")
@@ -225,8 +233,8 @@ Item {
         ToolButton {
             id: moreButton
             objectName: "compactMiniMoreButton"
-            Layout.preferredWidth: 36
-            Layout.preferredHeight: 36
+            Layout.preferredWidth: Math.round(36 * root.scaleFactor)
+            Layout.preferredHeight: Math.round(36 * root.scaleFactor)
             Layout.alignment: Qt.AlignVCenter
             icon.name: "ic_fluent_more_vertical_20_regular"
             ToolTip.text: qsTr("更多")

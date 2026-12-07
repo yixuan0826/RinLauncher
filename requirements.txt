@@ -2,7 +2,7 @@
 # activated 由 qml/components/RinComboBox.qml 补发。
 # darkdetect 由 rinui 自己声明；本项目不直接 import，这里不再重复列。
 rinui==0.5.0
-PySide6>=6.6.0,<6.13
+PySide6>=6.6.0,<6.14
 PyYAML>=6.0.1
 pynput>=1.7.6
 # config.yaml 被外部程序改动后的热重载；只在 startWatching() 里延迟导入

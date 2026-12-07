@@ -151,11 +151,6 @@ def startup_launcher_command(write: bool = True) -> str:
     return f'"{runner}" "{launcher}"'
 
 
-def _app_command() -> str:
-    """兼容旧调用点：返回当前程序的自启动命令。"""
-    return startup_launcher_command()
-
-
 def _query_task_status() -> tuple[bool, bool]:
     """返回 (任务是否存在, 任务是否指向当前程序)。"""
     if sys.platform != "win32":
@@ -185,11 +180,6 @@ def _launcher_is_current() -> bool:
     except OSError:
         return False
     return text == _source_launcher_text()
-
-
-def _query_task_exists() -> bool:
-    """兼容测试 / 旧调用：只问任务在不在。"""
-    return _query_task_status()[0]
 
 
 def _store_task_cache(exists: bool, current: bool | None = None) -> None:

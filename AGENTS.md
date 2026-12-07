@@ -1,6 +1,6 @@
 # AGENTS.md — Rin Launcher 接手指南
 
-> 面向下一位接手的 AI / 工程师。最后更新：2026-11-30，基线 `v1.2.8-pre`（commit 见 `git log`）。
+> 面向下一位接手的 AI / 工程师。最后更新：2026-12-07，基线 `v1.2.9-pre`（commit 见 `git log`）。
 > 发布形态已定案：只有便携 zip，无安装器、无签名（见第 2 节）。
 > 先读完本文件再动代码。规则优先级：用户当场指令 > 本文件 > 个人偏好。
 > 不确定就查代码 / 官方文档，不要凭记忆断言。
@@ -10,8 +10,8 @@
 Rin Launcher 是 Windows 10/11 的启动台：常驻右下角的小窗、托盘、全局热键、
 启动台编辑、设置、自动更新和独立恢复模式。技术栈：
 
-- Python 3.14（`requires-python = ">=3.14"`）
-- PySide6 >= 6.6,< 6.13（当前验证 6.12.0）
+- Python 3.15（`requires-python = ">=3.15"`）
+- PySide6 >= 6.6,< 6.14（当前验证 6.12.1）
 - QML + RinUI 0.5.0（`rinui==0.5.0`，补丁记录见 `docs/rinui-local-patches.md`）
 - Nuitka standalone 打包，UPX 只压主 exe
 - GitHub Actions：`main` 跑 CI，`v*` tag 跑 Release
@@ -29,12 +29,12 @@ Rin Launcher 是 Windows 10/11 的启动台：常驻右下角的小窗、托盘�
    信任根是 GitHub 账号本身：更新器的 digest 取自 Release API，镜像只换下载
    URL，所以镜像污染拦得住、仓库被攻破拦不住 —— 不要把它说成「验证发布者」。
 3. **版本号单一来源**：只改 `rin_launcher/__init__.py` 的 `__version__`。
-   构建时 Windows 文件版本由 `scripts/build_nuitka.py` 把 `1.2.7-pre` 转成
-   `1.2.7.0`；Release 版本从 git tag 取。不要在别处再写死版本号。
+   构建时 Windows 文件版本由 `scripts/build_nuitka.py` 把 `1.2.9-pre` 转成
+   `1.2.9.0`；Release 版本从 git tag 取。不要在别处再写死版本号。
 4. **Nuitka + UPX 策略**：只对主 exe 执行 `upx --best`。不要压 Qt DLL /
    插件：实测冷启动会从约 1.05 s 退化到约 2.2 s，已明确拒绝。
-5. **zip 体积门禁 75 MiB**（CI 用 PowerShell 的 1 MB = 1,048,576 B）。
-   1.2.8 起内置 MiSans L3 字体（otf 14.05 MB），门禁从 55 提到 75 MiB；新增依赖前先估算。
+5. **zip 体积门禁 100 MiB**（CI 用 PowerShell 的 1 MB = 1,048,576 B）。
+   1.2.9 起内置 MiSans 三个字重（共 19.7 MB），门禁从 75 提到 100 MiB；新增依赖前先估算。
 6. **不要随手改更新载荷结构 / `appmodset.conf` 语义 / 单实例协议**。
    这些牵一发动全身；要改必须同时更新 `updater.py`、`app_mode.py`、
    `install-manifest.json` 生成逻辑、测试与文档。
@@ -44,39 +44,17 @@ Rin Launcher 是 Windows 10/11 的启动台：常驻右下角的小窗、托盘�
 ## 3. 目录与职责
 
 ```text
-rin_launcher/
-  __init__.py          __version__ / APP_CODENAME 的唯一来源
-  main.py              入口；启动模式、单实例、窗口创建、退出
-  config_manager.py    配置读写、设置 QML 接口、重启入口、存储 / 槽位
-  config_backup.py     备份 / 恢复 / 清理（ConfigManager 的 mixin）
-  config_notify.py     通知类别 × 渠道（mixin）
-  config_thumbs.py     开始菜单缩略图队列（mixin）
-  app_mode.py          appmodset.conf 解析 / 写入 / 优先级
-  updater.py           检查、下载、安装、回滚、更新脚本
-  elevation.py         UAC、开机自启、重启辅助脚本
-  powershell.py        隐藏 PowerShell + UTF-8 BOM 脚本落盘
-  runtime.py           源码 / PyInstaller / Nuitka 路径语义
-  single_instance.py   QSharedMemory + QLocalServer（show / quit）
-  logging_setup.py     日志目录与轮转
-  hotkey.py, tray.py, effects.py, drive*.py, system_*.py, ...
-qml/
-  CompactWindow.qml    小窗（不要随便加 QtQuick.Window）
-  LauncherEditorWindow.qml / SettingsWindow.qml / RecoveryWindow.qml / OobeWindow.qml
-  pages/               启动台编辑、设置及各分类页
-  components/          SettingsGroup / FormRow / ZoneHeader / Compact* 等
-  dialogs/             槽位编辑、图标选择、确认框等
-scripts/
-  build_nuitka.py      本地 / CI 构建
-  build_zip.py         生成 RinLauncher.zip
-  build_manifest.py    install-manifest.json 生成与校验
-  lint_qml.py          qmllint 包装（CI 同一条路径）
-  verify_ui.py         真机抓图，输出 build/verify-ui/
-  verify_modes.py      OOBE / 恢复等模式抓图，输出 build/verify-modes/
-  bench_frozen.py      冻结包冷启动基准
-  repair.ps1           随包分发的安装修复脚本
-tests/                 pytest；改行为必须补回归测试
-docs/                  Nuitka 迁移、RinUI 补丁等长文档
-.github/workflows/     ci.yml（main）、release.yml（v* tag）
+rin_launcher/   后端。__init__.py 是版本号唯一来源；main.py 入口与启动模式；
+                config_manager 配置与 QML 契约（备份 / 通知 / 缩略图是它的 mixin）；
+                app_mode / updater / elevation / runtime / single_instance /
+                logging_setup 各管一块；hotkey、tray、effects、drive*、system_* 按功能分。
+qml/            CompactWindow（小窗，别随便加 QtQuick.Window）、LauncherEditorWindow、
+                SettingsWindow、RecoveryWindow、OobeWindow；pages/ components/ dialogs/。
+scripts/        build_nuitka / build_zip / build_manifest / lint_qml / verify_ui /
+                verify_modes / bench_frozen / repair.ps1。
+tests/          pytest；改行为必须补回归测试。
+docs/           Nuitka 迁移、RinUI 补丁等长文档。
+.github/        ci.yml（main）、release.yml（v* tag）。
 ```
 
 ## 4. 运行期语义（改之前必须理解）
@@ -342,7 +320,7 @@ $rel.assets | Select-Object name, size, digest
 - 预发布：`prerelease=true`、`draft=false`，且不是 Latest；
   稳定版（1.3.0 起）：`prerelease=false`、`make_latest=true`；
 - 资产唯一且名为 `RinLauncher.zip`；
-- `size` 未超过 75 MiB 门禁；
+- `size` 未超过 100 MiB 门禁；
 - `digest` 以 `sha256:` 开头，记录到交付说明（稳定版还要写进 Release body，
   无签名时这是用户唯一能自查的东西）；
 - Release body 是 CHANGELOG 对应版本段落，中文正常。
@@ -373,7 +351,7 @@ $rel.assets | Select-Object name, size, digest
 7. **QML 图标名不存在时是空白**，不是报错；只用已验证的 `ic_fluent_*`。
 8. **设置标题与卡片宽度公式不一致**会产生 8 px 错位；改一边必须改另一边。
 9. **更新器只认 `RinLauncher.zip`**；Release 不要加第二个 zip 或改资产名。
-10. **zip 体积门禁 75 MiB**（字体占 14 MB），新增依赖前先看产物。
+10. **zip 体积门禁 100 MiB**（字体占 19.7 MB），新增依赖前先看产物。
 11. **qmllint 的 warning 走 stderr**；CI 必须通过
     `scripts/lint_qml.py`，不要用 PowerShell 直接循环调用。
 12. **本地根目录会生成 `appmodset.conf`**（源码探针 / 首次运行）；
@@ -381,72 +359,44 @@ $rel.assets | Select-Object name, size, digest
 13. **`gh` 不可用**；不要假设能 `gh run watch`，用 REST API 或网页。
 14. **不需要本地完整构建**；CI 是发布构建的权威，除非用户明确要求本地
     冻结包验证。
+15. **MiSans 的 `usWeightClass` 是 330 / 450 / 630**，不是 400 / 600 / 700。
+    正文靠 `QGuiApplication` 的默认字体压到 330 才命中 Regular；QML 里要
+    Demibold 得写 `font.weight: 450`，写 `Font.DemiBold`（600）会命中 Bold。
 
 ## 11. 当前基线与最近工作
 
 ### 11.1 最近完成
 
-- **1.2.3**：U 盘入口恢复为固定内置卡片，不占配置槽位。
-- **1.2.4-pre**：发布构建从 PyInstaller 迁移到 Nuitka standalone；
-  新增 `runtime.py` 路径兼容层、`--quit` 单实例命令、UPX 主 exe 压缩；
-  `pypinyin` 懒加载；裁掉未用 Qt 模块；更新页拆出回滚区。
-- **1.2.5-pre**：
-  - 重启辅助脚本等待旧 PID 退出，修复软件内 / 更新后 / 恢复模式重启
-    不自动拉起；
-  - 源码模式重启改用 `-m rin_launcher.main`；
-  - 恢复模式重启先持久化 `recovery==true`，只有「继续使用」写回正常；
-  - 设置左侧导航改为 WinUI 3 NavigationView（280 / 48），标题与卡片
-    统一宽度，最小窗口 900×620；
-  - 新增重启与恢复标记回归测试。
-- **1.2.6-pre**：
-  - 重启辅助脚本等旧 PID 上限 60 s、拉起后观察 1.5 s 并在提前退出时重试，
-    全程写 `%TEMP%\rinlauncher-restart-<pid>.log`；软件内重启先返回 QML 栈，
-    再由 `QTimer.singleShot(0, quit)` 退出；
-  - 自启动解析 `schtasks /XML` 与 `HKCU\...\Run`，校验命令是否指向当前程序；
-    源码模式改用 `startup-launcher.py`；
-  - 抢单实例锁前合并数据目录 `appmodset.conf` 覆盖；
-  - 小窗右键菜单：快捷方式运行 / 管理员运行 / 编辑，存储卡打开 / 编辑，
-    U 盘打开 / 刷新；坐标统一 `mapToGlobal`，菜单改不透明窗口 +
-    DWM / Win10 region 圆角；
-  - UWP 图标按真实像素面积取最大变体，图标与缩略图至少 128×128；
-  - 启动时清理更新残留；托盘菜单样式、迷你条内边距；
-  - 缩略图清理 / 自动备份延后到首帧之后。
-- **1.2.7-pre**：
-  - `runtime.launch_target()` / `adopt_canonical_executable()`：Nuitka 的
-    `sys.executable` 归一到安装目录的 `RinLauncher.exe`；
-  - 自启动、重启、提权辅助、更新 / 修复、通知注册改用归一后的路径；
-  - 启动日志增加 `Runtime:` 快照；隐藏入口 `--runtime-info=<json>`；
-  - 关于页诊断增加 Exe / Install / Startup；启动项失效时弹一次提示；
-  - `assets/` 改从 `runtime.bundle_root()` 取；
-  - CI 冻结包冒烟覆盖正常启动与「复制成 python.exe 启动」。
+逐版本细节在 `CHANGELOG.md`，这里只留对后续开发有约束力的：
+
+- **1.2.4-pre**：构建从 PyInstaller 迁到 Nuitka standalone，新增
+  `runtime.py` 路径兼容层与 `--quit` 单实例命令；UPX 只压主 exe。
+- **1.2.5-pre / 1.2.6-pre**：重启辅助脚本等旧 PID 退出并重试；恢复标记落盘；
+  设置侧栏改 WinUI 3 NavigationView（280 / 48，最小 900×620）；小窗右键菜单
+  改用不透明独立窗口。
+- **1.2.7-pre**：`runtime.launch_target()` / `adopt_canonical_executable()`
+  把 Nuitka 的 `sys.executable` 归一到安装目录的 `RinLauncher.exe`。
+- **1.2.9-pre**：运行时升到 Python 3.15.2；字体换成 MiSans 常规字重；
+  启动台缩放改成整块界面缩放。
 
 ### 11.2 当前发布基线
 
-- 分支：`main`，commit `6ec2810`（`fix(1.2.7-pre): 归一 Nuitka 启动路径，修复自启动与重启`）
-- tag / Release：`v1.2.7-pre`
-- Release：https://github.com/yixuan0826/RinLauncher/releases/tag/v1.2.7-pre
-- Release run：`45406179185`，21 步全部成功
-- main CI：`45406163544`，成功
-- 资产：`RinLauncher.zip`，57,172,467 B（54.52 MiB）
-- SHA-256：`63e4c090933534d52b314ed9b86b65ddf9987eb4d4a6116dcffc2e8f3f026b56`
-- 测试：232 passed；qmllint 45 个文件 0 失败
-- 冷启动：主 exe UPX 后约 1.05 s（历史基线，未在 1.2.7-pre 重测）
+每次发版后只更新这一节，历史数字不要往回改。
+
+- tag / Release：`v1.2.9-pre`
+- 测试：247 passed；qmllint 46 个文件 0 失败
+- 体积与 SHA-256 以 Release 页为准
 
 ### 11.3 下一步建议
 
-1. 更新到 1.2.7 后看启动日志的 `Runtime:` 行，确认 `exe` / `launchTarget`
-   都是安装目录的 `RinLauncher.exe`；再在设置里重新选择一次「管理员自启动」。
-2. 真机点一次「重启」「重启到恢复模式」「继续使用」，确认 GUI 端到端。
-3. 安装器与代码签名**已定案不做**（2026-11-30），不要再把它们当待决策项。
-   1.3.0 的收尾清单见 `ROADMAP.md`「1.3.0 收尾（P0）」。
-4. Program Files 正式支持**取消**；但数据目录 `appmodset.conf` 覆盖机制要
-   留着 —— 便携 zip 解压到只读位置（U 盘、共享盘、受控目录）时仍需要它。
-5. 升级前必须查安装目录可写性：便携版可能被解压到任何地方，
-   `canInstall` 只看「已下载 + 打包运行 + 文件在」会给出误导性的「可安装」，
-   详见 `ROADMAP.md` 收尾清单。
-6. 关注 zip 体积；新增依赖后先跑 CI 体积门禁。
-7. Win10 22H2 用同版本冻结包复测一次小窗 / 菜单圆角与材质。
-8. 更新器 / 恢复模式的新改动优先补纯逻辑测试，避免测试里真弹 UAC。
+1. 安装器与代码签名**已定案不做**（2026-11-30），不要再当待决策项；
+   1.3.0 收尾清单见 `ROADMAP.md`「1.3.0 收尾（P0）」。
+2. Program Files 正式支持**取消**；但数据目录 `appmodset.conf` 覆盖机制要
+   留着 —— 便携 zip 解压到只读位置时仍需要它。
+3. 升级前必须查安装目录可写性：便携版可能被解压到任何地方，`canInstall`
+   只看「已下载 + 打包运行 + 文件在」会给出误导性的「可安装」。
+4. Win10 22H2 用同版本冻结包复测小窗 / 菜单圆角与材质，以及 MiSans 字重。
+5. 更新器 / 恢复模式的新改动优先补纯逻辑测试，避免测试里真弹 UAC。
 
 ## 12. 交付格式
 

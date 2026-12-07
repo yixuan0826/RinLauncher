@@ -26,7 +26,10 @@ ColumnLayout {
          "note": "界面里的字体图标，随 RinUI 提供"},
         {"name": "PySide6 / Qt", "license": "LGPL-3.0",
          "url": "https://www.qt.io/qt-for-python",
-         "note": "Python 的 Qt 绑定与运行时"}
+         "note": "Python 的 Qt 绑定与运行时"},
+        {"name": "MiSans", "license": "MiSans 字体许可",
+         "url": "https://hyperos.mi.com/font/",
+         "note": "界面字体，版权归小米科技，随包附带"}
     ]
 
     Layout.fillWidth: true

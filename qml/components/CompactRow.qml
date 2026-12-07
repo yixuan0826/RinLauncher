@@ -12,21 +12,25 @@ Item {
     property var slots: []
     // 面板给两排指定统一个头；0 = 按格子数自己算。
     property real tileSizeOverride: 0
+    // 界面缩放系数，由 CompactPanel 传入。
+    property real scaleFactor: 1.0
 
     signal activated(var slot)
     signal contextMenuRequested(var slot, real x, real y)
 
-    readonly property int gap: 10
+    readonly property int gap: Math.round(10 * row.scaleFactor)
     // 格子边长跟着宽度走，但有上下限：太少不至于撑成巨块，太多也不会缩成点。
     readonly property real tileSize: {
         if (tileSizeOverride > 0) {
             return tileSizeOverride
         }
         if (slots.length === 0) {
-            return 76
+            return Math.round(76 * row.scaleFactor)
         }
         var available = width - (slots.length - 1) * gap
-        return Math.max(48, Math.min(76, Math.floor(available / slots.length)))
+        return Math.max(Math.round(48 * row.scaleFactor),
+                        Math.min(Math.round(76 * row.scaleFactor),
+                                 Math.floor(available / slots.length)))
     }
 
     Flickable {
@@ -54,6 +58,7 @@ Item {
                 delegate: CompactTile {
                     width: row.tileSize
                     height: row.tileSize
+                    scaleFactor: row.scaleFactor
                     slot: modelData
                     onActivated: row.activated(slot)
                     onContextMenuRequested: function (slot, x, y) {

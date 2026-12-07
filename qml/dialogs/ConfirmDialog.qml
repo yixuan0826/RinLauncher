@@ -113,7 +113,7 @@ Window {
             elide: Text.ElideRight
             color: Theme.currentTheme.colors.textColor
             font.pixelSize: Theme.currentTheme.typography.bodyStrongSize + 2
-            font.weight: Font.DemiBold
+            font.weight: 450   // Demibold
             text: qsTr("确认")
         }
 

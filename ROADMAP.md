@@ -6,6 +6,18 @@
 > 但 1.2.8 又补了一轮功能与修复，稳定版收口顺延。
 > 发布形态与 1.3.0 的退出标准见本文末「发布级」。
 
+## 已完成（2026-12-07，1.2.9-pre）
+
+- [x] 运行时升到 Python 3.15.2：`requires-python` 改 `>=3.15`，两个 workflow 的
+      `python-version` 改 `3.15`，ruff `target-version` 改 `py315`
+- [x] 依赖更新：Nuitka 4.3.5 → 4.4.1（3.15 才进正式支持列表），PySide6 6.12.1，
+      上限放宽到 `<6.14`
+- [x] 字体修正：MiSans L3 换成 Regular / Demibold / Bold 三个 OTF —— L3 只含
+      生僻字，正文会回落宋体；随包附许可声明，关于页加鸣谢
+- [x] 启动台整体缩放：窗口、格子、字号、间距、圆角、迷你条、右键菜单一起乘系数
+- [x] 清理：6 个无引用函数；`requirements-build.txt` 去掉用不到的依赖
+- [x] 体积门禁 75 → 100 MiB
+
 ## 已完成（2026-11-30，1.2.8-pre）
 
 - [x] 内置 MiSans L3 字体（`assets/fonts/MiSans-L3.otf`），接管 RinUI 硬编码的

@@ -32,7 +32,7 @@ Item {
 
                 FormRow {
                     label: qsTr("启动台缩放")
-                    description: qsTr("只放大格子与字号，不改窗口尺寸（80% – 140%）")
+                    description: qsTr("整块界面一起缩放，含格子、字号、窗口尺寸与圆角（80% – 140%）")
                     SpinBox {
                         id: scaleBox
                         Layout.preferredWidth: 160

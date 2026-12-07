@@ -28,7 +28,7 @@ jobs:
 
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.14"
+          python-version: "3.15"
           cache: pip
 
       - name: Install dependencies
@@ -178,8 +178,8 @@ jobs:
         run: |
           $mb = [math]::Round((Get-Item RinLauncher.zip).Length / 1MB, 2)
           Write-Host "RinLauncher.zip: $mb MB"
-          # 1.2.8 起随包打进 MiSans L3（otf 约 14 MB），门禁从 55 提到 75 MiB。
-          if ($mb -gt 75) { throw "RinLauncher.zip exceeds the 75 MB gate" }
+          # 1.2.9 起随包打进 MiSans 三个字重（约 19.7 MB），门禁提到 100 MiB。
+          if ($mb -gt 100) { throw "RinLauncher.zip exceeds the 100 MB gate" }
 
       - name: Extract release notes
         shell: pwsh

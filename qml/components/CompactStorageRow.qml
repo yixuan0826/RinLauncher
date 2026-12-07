@@ -5,11 +5,8 @@ import RinUI
 
 // 小窗第三行：存储位置卡 + 固定的 U 盘卡 + 老配置遗留的磁盘路径卡。
 //
-// 卡片宽度「单卡铺开、多卡等宽、再多就横向滚动」；盒子固定 72 高（卡 66），
-// 与底部的系统控制条同一节奏。数据由 CompactWindow 在 reload / refreshLive 里喂。
-//
-// 从 CompactWindow.qml 拆出来：这段原来占着小窗文件近两百行，把窗口配置、
-// 位置计算和交互逻辑全挤到看不见。
+// 卡片宽度「单卡铺开、多卡等宽、再多就横向滚动」；盒子高度与底部的系统控制条
+// 同一节奏。数据由 CompactWindow 在 reload / refreshLive 里喂。
 Item {
     id: root
     objectName: "storageRow"
@@ -20,21 +17,27 @@ Item {
     property var slots: []
     // 可移动磁盘（getRemovableDevices 的返回值）：固定卡片，不来自槽位配置。
     property var usbDevices: []
+    // 界面缩放系数，由 CompactWindow 传入。
+    property real scaleFactor: 1.0
 
     signal storageActivated()
     signal slotActivated(var slot)
     signal storageContextRequested(real x, real y)
     signal usbContextRequested(real x, real y)
 
-    implicitHeight: 72
-    readonly property int cardHeight: 66
+    readonly property int gap: Math.round(8 * root.scaleFactor)
+    implicitHeight: Math.round(72 * root.scaleFactor)
+    readonly property int cardHeight: Math.round(66 * root.scaleFactor)
+    readonly property int cardPadding: Math.round(12 * root.scaleFactor)
+    readonly property int cardIconSize: Math.round(24 * root.scaleFactor)
 
     // 至少两张卡（存储 + U 盘），超过两张就等宽压缩，再多横向滚动。
     // 之前统一 202，两张卡就会顶出可视区、还剩半截在滚动里。
     readonly property real cardWidth: {
         var count = 2 + root.slots.length
-        return Math.max(160, Math.min(202,
-            (scroller.width - (count - 1) * 8) / count))
+        return Math.max(Math.round(160 * root.scaleFactor),
+                        Math.min(Math.round(202 * root.scaleFactor),
+                                 (scroller.width - (count - 1) * gap) / count))
     }
 
     function slotDetail(slot) {
@@ -58,14 +61,15 @@ Item {
             id: content
             x: Math.max(0, (scroller.width - implicitWidth) / 2)
             y: Math.max(0, (scroller.height - implicitHeight) / 2)
-            spacing: 8
+            spacing: root.gap
 
             // 固定的存储卡片（不是槽位，第三行的头一张）。
             Frame {
                 width: root.cardWidth
                 height: root.cardHeight
                 padding: 0
-                radius: Theme.currentTheme.appearance.windowRadius
+                radius: Math.round(
+                    Theme.currentTheme.appearance.windowRadius * root.scaleFactor)
                 // 云母已经定义了卡片的边界，再描一圈边就显得脏。
                 border.width: 0
 
@@ -85,39 +89,43 @@ Item {
 
                 RowLayout {
                     anchors.fill: parent
-                    anchors.leftMargin: 12
-                    anchors.rightMargin: 12
-                    anchors.topMargin: 8
-                    anchors.bottomMargin: 8
-                    spacing: 10
+                    anchors.leftMargin: root.cardPadding
+                    anchors.rightMargin: root.cardPadding
+                    anchors.topMargin: root.gap
+                    anchors.bottomMargin: root.gap
+                    spacing: Math.round(10 * root.scaleFactor)
 
                     AppIcon {
                         Layout.alignment: Qt.AlignVCenter
                         iconKey: "ic_fluent_storage_20_regular"
-                        iconSize: 24
+                        iconSize: root.cardIconSize
                         tint: Theme.currentTheme.colors.textColor
                     }
 
                     ColumnLayout {
                         Layout.fillWidth: true
                         Layout.alignment: Qt.AlignVCenter
-                        spacing: 3
+                        spacing: Math.round(3 * root.scaleFactor)
 
                         RowLayout {
                             Layout.fillWidth: true
-                            spacing: 6
+                            spacing: Math.round(6 * root.scaleFactor)
 
                             Text {
                                 Layout.fillWidth: true
                                 elide: Text.ElideRight
-                                font.pixelSize: Theme.currentTheme.typography.bodyStrongSize
-                                font.weight: Font.DemiBold
+                                font.pixelSize: Math.round(
+                                    Theme.currentTheme.typography.bodyStrongSize
+                                    * root.scaleFactor)
+                                font.weight: 450   // Demibold
                                 color: Theme.currentTheme.colors.textColor
                                 text: root.storage.label || qsTr("存储位置")
                             }
 
                             Text {
-                                font.pixelSize: Theme.currentTheme.typography.captionSize
+                                font.pixelSize: Math.round(
+                                    Theme.currentTheme.typography.captionSize
+                                    * root.scaleFactor)
                                 color: Theme.currentTheme.colors.textSecondaryColor
                                 // 这一行很窄：带上总量会把左边的目录名挤成
                                 // 「w...e」，总量留给提示气泡，进度条本身也表达了占比。
@@ -129,8 +137,8 @@ Item {
 
                         Rectangle {
                             Layout.fillWidth: true
-                            Layout.preferredHeight: 6
-                            radius: 3
+                            Layout.preferredHeight: Math.round(6 * root.scaleFactor)
+                            radius: Math.round(3 * root.scaleFactor)
                             color: Theme.currentTheme.colors.controlSecondaryColor
 
                             Rectangle {
@@ -174,7 +182,8 @@ Item {
                 width: root.cardWidth
                 height: root.cardHeight
                 padding: 0
-                radius: Theme.currentTheme.appearance.windowRadius
+                radius: Math.round(
+                    Theme.currentTheme.appearance.windowRadius * root.scaleFactor)
                 border.width: 0
                 opacity: device ? 1 : 0.55
 
@@ -199,14 +208,14 @@ Item {
 
                 RowLayout {
                     anchors.fill: parent
-                    anchors.leftMargin: 12
-                    anchors.rightMargin: 12
-                    spacing: 10
+                    anchors.leftMargin: root.cardPadding
+                    anchors.rightMargin: root.cardPadding
+                    spacing: Math.round(10 * root.scaleFactor)
 
                     AppIcon {
                         Layout.alignment: Qt.AlignVCenter
                         iconKey: "ic_fluent_usb_plug_20_regular"
-                        iconSize: 24
+                        iconSize: root.cardIconSize
                         tint: usbCard.device
                             ? Theme.currentTheme.colors.textColor
                             : Theme.currentTheme.colors.textSecondaryColor
@@ -215,13 +224,15 @@ Item {
                     ColumnLayout {
                         Layout.fillWidth: true
                         Layout.alignment: Qt.AlignVCenter
-                        spacing: 2
+                        spacing: Math.round(2 * root.scaleFactor)
 
                         Text {
                             Layout.fillWidth: true
                             elide: Text.ElideRight
-                            font.pixelSize: Theme.currentTheme.typography.bodyStrongSize
-                            font.weight: Font.DemiBold
+                            font.pixelSize: Math.round(
+                                Theme.currentTheme.typography.bodyStrongSize
+                                * root.scaleFactor)
+                            font.weight: 450   // Demibold
                             color: Theme.currentTheme.colors.textColor
                             text: usbCard.device
                                 ? (usbCard.device.name || qsTr("U 盘"))
@@ -230,7 +241,9 @@ Item {
                         Text {
                             Layout.fillWidth: true
                             elide: Text.ElideMiddle
-                            font.pixelSize: Theme.currentTheme.typography.captionSize
+                            font.pixelSize: Math.round(
+                                Theme.currentTheme.typography.captionSize
+                                * root.scaleFactor)
                             color: Theme.currentTheme.colors.textSecondaryColor
                             text: usbCard.device
                                 ? qsTr("剩余 %1").arg(usbCard.device.free || "?")
@@ -239,8 +252,8 @@ Item {
 
                         Rectangle {
                             Layout.fillWidth: true
-                            Layout.preferredHeight: 4
-                            radius: 2
+                            Layout.preferredHeight: Math.round(4 * root.scaleFactor)
+                            radius: Math.round(2 * root.scaleFactor)
                             visible: usbCard.device !== null && usbCard.percent > 0
                             color: Theme.currentTheme.colors.controlSecondaryColor
 
@@ -282,7 +295,8 @@ Item {
                     width: root.cardWidth
                     height: root.cardHeight
                     padding: 0
-                    radius: Theme.currentTheme.appearance.windowRadius
+                    radius: Math.round(
+                        Theme.currentTheme.appearance.windowRadius * root.scaleFactor)
                     border.width: 0
                     opacity: modelData.exists === false ? 0.55 : 1
 
@@ -295,14 +309,14 @@ Item {
 
                     RowLayout {
                         anchors.fill: parent
-                        anchors.leftMargin: 12
-                        anchors.rightMargin: 12
-                        spacing: 10
+                        anchors.leftMargin: root.cardPadding
+                        anchors.rightMargin: root.cardPadding
+                        spacing: Math.round(10 * root.scaleFactor)
 
                         AppIcon {
                             Layout.alignment: Qt.AlignVCenter
                             iconKey: modelData.icon || ""
-                            iconSize: 24
+                            iconSize: root.cardIconSize
                             tint: modelData.exists === false
                                 ? Theme.currentTheme.colors.textSecondaryColor
                                 : Theme.currentTheme.colors.textColor
@@ -311,20 +325,24 @@ Item {
                         ColumnLayout {
                             Layout.fillWidth: true
                             Layout.alignment: Qt.AlignVCenter
-                            spacing: 2
+                            spacing: Math.round(2 * root.scaleFactor)
 
                             Text {
                                 Layout.fillWidth: true
                                 elide: Text.ElideRight
-                                font.pixelSize: Theme.currentTheme.typography.bodyStrongSize
-                                font.weight: Font.DemiBold
+                                font.pixelSize: Math.round(
+                                    Theme.currentTheme.typography.bodyStrongSize
+                                    * root.scaleFactor)
+                                font.weight: 450   // Demibold
                                 color: Theme.currentTheme.colors.textColor
                                 text: modelData.name || qsTr("磁盘")
                             }
                             Text {
                                 Layout.fillWidth: true
                                 elide: Text.ElideMiddle
-                                font.pixelSize: Theme.currentTheme.typography.captionSize
+                                font.pixelSize: Math.round(
+                                    Theme.currentTheme.typography.captionSize
+                                    * root.scaleFactor)
                                 color: Theme.currentTheme.colors.textSecondaryColor
                                 text: root.slotDetail(modelData)
                             }
@@ -332,8 +350,8 @@ Item {
                             // U 盘与磁盘都给出占用条；多分区容量由后端合并。
                             Rectangle {
                                 Layout.fillWidth: true
-                                Layout.preferredHeight: 4
-                                radius: 2
+                                Layout.preferredHeight: Math.round(4 * root.scaleFactor)
+                                radius: Math.round(2 * root.scaleFactor)
                                 visible: modelData.exists !== false
                                     && Number(modelData.percent || 0) > 0
                                 color: Theme.currentTheme.colors.controlSecondaryColor

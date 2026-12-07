@@ -4,8 +4,8 @@
 > 自启动等功能会接触系统，请自行评估风险后使用。
 
 基于 **RinUI（PySide6 + QML）** 的 Windows 桌面启动台：常驻右下角的小窗负责「点一下
-即可」，启动台编辑与设置各自独立成窗。当前版本 **1.2.8-pre**（开发代号 **Remielle**），
-是 1.3.0 的 Nuitka 预发布验证版（RinUI 0.5.0 / PySide6 6.12），完整变更见
+即可」，启动台编辑与设置各自独立成窗。当前版本 **1.2.9-pre**（开发代号 **Remielle**），
+是 1.3.0 的 Nuitka 预发布验证版（Python 3.15 / RinUI 0.5.0 / PySide6 6.12），完整变更见
 [更新日志](CHANGELOG.md)，历史发行见
 [Releases](https://github.com/yixuan0826/RinLauncher/releases)。
 
@@ -44,7 +44,8 @@
 - **系统控制**：音量滑条可静音；Wi-Fi 开关会自动连回第一个标记「自动连接」的网络；
   热点固定为 `rinlauncher-hotspot` / `12345678`（WPA2），开热点前会自动打开 Wi-Fi。
 - **设置**：通用（启动 / 热键 / 权限）、个性化（主题 / 强调色 / 磁贴尺寸 / 动画）、
-  通知（类别 × 渠道）、更新、备份、存储、关于。左侧分类栏可折叠。
+  窗口（缩放 / 贴角 / 偏移）、通知（类别 × 渠道）、更新、备份、存储、关于。
+  左侧分类栏可折叠。
 - **开始菜单导入**：编辑窗口标题栏或槽位编辑器里点「从开始菜单导入」，普通快捷方式、
   UWP、WSA 与 WSL 合并成一张列表，搜索后多选添加；名称固定单行、过长省略；UWP 从
   包清单、WSA 从快捷方式 `IconLocation` 读取真实图标。
@@ -60,7 +61,7 @@
 数据保存在同级 `data/`（`config.yaml`、`logs/`、`icons/`、`backups/`）；
 目录不可写时自动回退到 `%APPDATA%\RinLauncher`。
 
-**源码运行**（需要 Python 3.14 或更高）：
+**源码运行**（需要 Python 3.15 或更高）：
 
 ```bash
 git clone https://github.com/yixuan0826/RinLauncher.git
@@ -86,7 +87,7 @@ python scripts/build_nuitka.py --zig --upx  # 本机没有 MSVC 时用 Nuitka �
 CI 生成 `RinLauncher.zip`。构建脚本会裁掉 WebEngine、3D、Charts、OpenGL 等
 未使用 Qt 模块；发布前可用 `scripts/bench_frozen.py` 测冻结包冷启动。
 
-1.2.8-pre 只发布便携 zip，不提供安装器；未签名产物的 SmartScreen 提示属预期。
+1.2.9-pre 只发布便携 zip，不提供安装器；未签名产物的 SmartScreen 提示属预期。
 首次运行时 Windows 会显示「已保护你的电脑」：点「更多信息」→「仍要运行」即可。
 发布页同时给出 `RinLauncher.zip` 的 SHA-256，可自行核对下载内容；
 不放心二进制时，也可以克隆仓库按源码运行（见下方「快速开始」）。
@@ -124,6 +125,7 @@ settings:
   accentColorMode: system  # system | custom
   accentColor: "#0078d4"   # accentColorMode=custom 时生效
   tileSize: medium         # small | medium | large（只影响格子边长）
+  windowScale: 1.0         # 0.8 – 1.4，整块启动台界面一起缩放
   globalHotkey: "Ctrl+Space"
   startupMode: off         # off | normal | admin
   updateChannel: stable    # stable | prerelease
@@ -188,83 +190,8 @@ tests/          pytest 回归
 
 ## 版本记录
 
-- **1.2.8-pre**（Remielle，1.3.0 预发布）：内置 MiSans L3 字体、新增「窗口」
-  设置分类（界面缩放 + 窗口偏移）、开始菜单改用 lnk 原名；修掉自启动显示
-  错乱、安装完整性校验卡死与 UWP 图标取不到；关于页回滚到 v1.1.0 版式。
-- **1.2.7-pre**（Hoshimi Miyabi，1.3.0 预发布）：修复 Nuitka 默认把
-  `sys.executable` 指到 `<安装目录>\python.exe` 导致的启动路径问题——
-  自启动、重启、更新与通知注册不再指向不存在的文件；新增启动诊断日志、
-  `--runtime-info` 与启动项失效提示；CI 冒烟覆盖「复制成 python.exe
-  启动」的归一场景。详见 [CHANGELOG.md](CHANGELOG.md)。
-- **1.2.6-pre**（Hoshimi Miyabi，1.3.0 预发布）：重启辅助脚本延长等待并
-  自动重试，修复恢复模式被旧实例挡掉；管理员自启动改为校验命令是否指向
-  当前程序；小窗右键菜单回归（快捷方式运行 / 管理员运行 / 编辑，存储卡
-  与 U 盘卡各有入口），修正菜单坐标漂移与偶发全透明；UWP 图标取最大
-  变体，图标与缩略图至少 128×128；启动时清理更新残留。详见
-  [CHANGELOG.md](CHANGELOG.md)。
-- **1.2.5-pre**（Hoshimi Miyabi，1.3.0 预发布）：修复重启后不自动拉起、
-  源码模式重启入口错误和恢复模式标记未持久化；设置左侧导航改为标准
-  WinUI 3 NavigationView（280 / 48），设置标题与卡片统一对齐，最小窗口
-  调整为 900×620；新增重启与恢复标记回归测试。详见
-  [CHANGELOG.md](CHANGELOG.md)。
-- **1.2.4-pre**（Hoshimi Miyabi，1.3.0 预发布）：全面迁移到 Nuitka standalone，
-  新增运行期路径兼容层、`--quit` 单实例命令与 UPX 主 exe 压缩；pypinyin 改为
-  懒加载，裁掉未用 Qt 模块后 zip 约 51.8 MB；更新页拆出底部回滚区。详见
-  [CHANGELOG.md](CHANGELOG.md)。
-- **1.2.3**（Hoshimi Miyabi，1.2.x 维护线）：U 盘入口恢复为固定的内置卡片，
-  固定在存储区第二张，不占配置槽位、不可增删改；老配置里的 `kind: usb` 槽位
-  读取时自动丢弃。测试增至 185 项。详见 [CHANGELOG.md](CHANGELOG.md)。
-- **1.2.2**（Hoshimi Miyabi，1.2.x 维护线）：Win10 设置 / 编辑 / OOBE / 恢复窗口
-  不再全透明，启动台用 `SetWindowRgn` 裁剪圆角并在失败时回退不透明；系统强调色
-  改用 `UISettings` 首选并保留灰阶；`config.yaml` / `appmodset.conf` / `rin_ui.json`
-  原子写与损坏恢复；热重载防抖并回到 GUI 线程；整份配置替换后统一重放运行时副作用；
-  更新包增加安装清单、覆盖前备份与失败回滚，新增 `repair.ps1`；后台任务接入线程级
-  EcoQoS。测试增至 183 项。详见 [CHANGELOG.md](CHANGELOG.md)。
-- **1.2.1**（Hoshimi Miyabi，1.2.x 维护线）：依赖全面升级（Python 3.14.10 /
-  PySide6 6.12 / RinUI 0.5.0 pip / watchdog 7.1 / winrt 4!10）；新增 `RinComboBox`
-  补回 0.5.0 丢掉的 `activated`；`config_manager`、`updater`、`system_controls`
-  与三个 QML 大文件按职责拆分（小窗降到 557 行）；清掉无引用代码；构建期
-  校正拼音与 Toast 依赖；WinRT 工作线程改为懒启动；迷你条容量数字不再被截断。
-  详见 [CHANGELOG.md](CHANGELOG.md)。
-- **1.1.11**（Hoshimi Miyabi）：迷你模式 / 悬浮球 / OOBE；`appmodset.conf` 取代
-  `channel.txt`；窗口位置与三套形态独立透明度；开始菜单异步扫描与缩略图；
-  U 盘设备名与多分区合并；系统通知快速注册；Python 3.14。
-  详见 [CHANGELOG.md](CHANGELOG.md)。
-- **1.1.10**（Hoshimi Miyabi）：恢复模式独立成进程（新增小窗「更多」、托盘菜单与
-  `--recovery` 三个入口）；发布流水线加 ruff / pytest / qmllint 门禁；打包剔除
-  未用到的 Qt 样式与非中文翻译；`config_manager.py` 拆出磁盘 / 备份 / 图标三个模块；
-  Python 最低版本提到 3.12；修好小窗在多显示器上跑到副屏的问题。
-  详见 [CHANGELOG.md](CHANGELOG.md)。
-- **1.1.9**（Hoshimi Miyabi）：修好从 1.1.6-pre 起就装不上的内置更新（`utf-8-sig`
-  编码在冻结包里缺失）；安装失败不再静默，会把原因显示在更新页；更新页改为
-  「版本列表 → 下载 → 安装」，回滚 = 选旧版本重装；彻底删除 `old.zip` 回滚机制。
-  **本版请手动下载替换**，详见 [CHANGELOG.md](CHANGELOG.md)。
-- **1.1.8**（Hoshimi Miyabi）：启动台恢复 2 × 5 排版（三档尺寸只改格子边长）；
-  界面指示性图标全部改为单色，强调色只用于选中态与进度条；修复关于页主卡片
-  把按钮裁掉一截；通知表与材质代码清理。详见 [CHANGELOG.md](CHANGELOG.md)。
-- **1.1.7**（Hoshimi Miyabi）：恢复模式窗口（安全 / 诊断模式、备份恢复、old.zip
-  回滚、重置与清理）；通知按功能类别选渠道，可接 Windows 原生 Toast；风险行为
-  库在保存前二次确认；启动台编辑页支持拼音搜索；磁贴尺寸三档。
-  详见 [CHANGELOG.md](CHANGELOG.md)。
-- **1.1.6**：按天日志与 30 天 ZIP 导出；备份列表 / 恢复 / 删除与可配置策略；
-  存储占用与清理；关于页诊断信息；材质固定云母；退出确认；图标改黑白灰。
-  详见 [CHANGELOG.md](CHANGELOG.md)。
-- **1.1.5**：UWP 应用从包清单解析真实图标；开始菜单名称单行省略；界面以 RinUI
-  Gallery 为基线统一排版令牌，小窗套用 RinUI 的窗口圆角令牌。真机验证覆盖三窗口渲染、
-  存储卷标、148 项开始菜单、UWP 图标与动作执行。详见 [CHANGELOG.md](CHANGELOG.md)。
-- **1.1.3**：存储卡片在磁盘根目录显示卷标、文件夹显示目录名；WSA 安卓应用
-  读取快捷方式自己的 `IconLocation` 获取真实图标；开始菜单四类条目合并显示；
-  冷启动延迟加载重依赖并推迟非关键任务，源码模式首次启动约快 41%。
-  详见 [CHANGELOG.md](CHANGELOG.md)。
-- **1.1.2**：强调色不再被设置页重置，新增跟随系统模式；更新镜像可选并测速，
-  支持离线 zip 安装；开始菜单可批量导入 `.lnk`、UWP / WSA 与 WSL；新增 `uwp`
-  动作与自定义协议 URL；修复键盘回放卡死。详见 [CHANGELOG.md](CHANGELOG.md)。
-- **1.1.1**：热点开关 `NoneType` 修复；Wi-Fi / 热点状态 2 秒同步；强调色跨窗口
-  同步并持久化；图标对比度修正。
-- **1.1.0**：编辑 / 设置拆分为独立窗口；设置改为可折叠分类栏；系统强调色提取；
-  Release 说明 Markdown 渲染；输入法兼容。
-
-更早版本见 [Releases](https://github.com/yixuan0826/RinLauncher/releases)。
+完整变更见 [CHANGELOG.md](CHANGELOG.md)，历史发行见
+[Releases](https://github.com/yixuan0826/RinLauncher/releases)。
 
 ## 已知限制
 
@@ -284,5 +211,7 @@ tests/          pytest 回归
 
 MIT（见 [`LICENSE`](LICENSE)）。[RinUI](https://github.com/RinLit-233-shiroko/Rin-UI) 为 MIT；
 [Lawnicons](https://github.com/LawnchairLauncher/lawnicons) 为 Apache-2.0（图标补过 `viewBox`，
-见 `assets/icons/lawnicons/NOTICE`）；Fluent UI System Icons 为 MIT。
+见 ssets/icons/lawnicons/NOTICE）；Fluent UI System Icons 为 MIT。
+界面字体 MiSans 版权归小米科技，依《MiSans 字体知识产权许可协议》随包使用（见
+ssets/fonts/LICENSE-MiSans.txt）。
 更多依赖与版本信息见「设置 → 关于与鸣谢」。

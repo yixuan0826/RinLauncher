@@ -4,12 +4,9 @@ import RinUI
 
 // 小窗的两个面板行：最多 10 格，排成 2 × 5（6 格时 3 + 3）。
 //
-// 排版规则沿用 1.1.6：
-//   * ≤ 5 格：一行铺满；
-//   * 6–10 格：两行平分，避免「5 + 1」那种一头沉。
-//
-// 1.1.7 引入的三档尺寸（小 / 中 / 大）只决定**格子边长上限**，不再改变每行格数：
-// 实际边长 = min(档位目标, 按列数算出来的可用宽度)，所以永远不越界。
+// ≤ 5 格一行铺满，6–10 格两行平分，避免「5 + 1」那种一头沉。
+// 三档尺寸只决定格子边长上限，实际边长 = min(档位目标, 按列数算出的可用宽度)，
+// 所以永远不会越界。
 Item {
     id: panel
 
@@ -18,10 +15,10 @@ Item {
     property int capacity: 10
     // 全局三档：small / medium / large。
     property string sizeMode: "medium"
-    // 界面缩放系数（设置 → 窗口 → 界面缩放），只放大格子与字号。
+    // 界面缩放系数，由 CompactWindow 传入；整个面板的间距与格子一起乘。
     property real scaleFactor: 1.0
     // Fluent 2 的 8px 间距节奏：行之间、格子之间都取 8。
-    property int gap: 8
+    property int gap: Math.round(8 * panel.scaleFactor)
 
     signal activated(var slot)
     signal contextMenuRequested(var slot, real x, real y)
@@ -38,8 +35,9 @@ Item {
                                       : sizeMode === "large" ? 88 : 76)
                                       * Math.max(0.8, Math.min(1.4, panel.scaleFactor))
     readonly property real tileSize: shownCount === 0 ? 0
-        : Math.max(36, Math.min(targetTile,
-                                Math.floor((width - (perLine - 1) * gap) / perLine)))
+        : Math.max(Math.round(36 * panel.scaleFactor),
+                   Math.min(targetTile,
+                            Math.floor((width - (perLine - 1) * gap) / perLine)))
 
     // 第 rowIndex 行的槽位。
     //
@@ -68,6 +66,7 @@ Item {
                 visible: index < panel.rows
                 width: parent.width
                 height: panel.tileSize
+                scaleFactor: panel.scaleFactor
                 slots: panel.lineAt(index)
                 tileSizeOverride: panel.tileSize
                 onActivated: panel.activated(slot)

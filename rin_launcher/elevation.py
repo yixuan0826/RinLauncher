@@ -29,7 +29,7 @@ _RUN_VALUE = "RinLauncher"
 
 
 class _SHELLEXECUTEINFOW(ctypes.Structure):
-    """ctypes 没有现成的 SHELLEXECUTEINFOW；Python 3.14 的 wintypes 也不导出它。"""
+    """ctypes 没有现成的 SHELLEXECUTEINFOW；Python 3.15 的 wintypes 也不导出它。"""
 
     _fields_ = [
         ("cbSize", ctypes.wintypes.DWORD),
@@ -260,11 +260,6 @@ def run_on_startup_command() -> str:
     except OSError:
         return ""
     return str(value or "")
-
-
-def run_on_startup_enabled() -> bool:
-    """注册表里有没有我们的开机自启动值（给三态启动方式的回查用）。"""
-    return bool(run_on_startup_command())
 
 
 def run_on_startup_current(command: str | None = None) -> bool:

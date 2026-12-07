@@ -9,11 +9,15 @@ Rectangle {
     id: root
 
     property int displayMs: 2600
+    // 界面缩放系数，由 CompactWindow 传入。
+    property real scaleFactor: 1.0
 
     z: 900
-    width: Math.min(textItem.implicitWidth + 24, parent ? parent.width - 32 : 240)
-    height: 32
-    radius: Theme.currentTheme.appearance.windowRadius
+    width: Math.min(textItem.implicitWidth + Math.round(24 * root.scaleFactor),
+                    parent ? parent.width - Math.round(32 * root.scaleFactor) : 240)
+    height: Math.round(32 * root.scaleFactor)
+    radius: Math.round(
+        Theme.currentTheme.appearance.windowRadius * root.scaleFactor)
     color: Theme.currentTheme.colors.primaryColor
     opacity: 0
     visible: opacity > 0
@@ -31,11 +35,12 @@ Rectangle {
     Text {
         id: textItem
         anchors.centerIn: parent
-        width: parent.width - 20
+        width: parent.width - Math.round(20 * root.scaleFactor)
         horizontalAlignment: Text.AlignHCenter
         elide: Text.ElideRight
         color: "white"
-        font.pixelSize: Theme.currentTheme.typography.captionSize
+        font.pixelSize: Math.round(
+            Theme.currentTheme.typography.captionSize * root.scaleFactor)
         text: ""
     }
 

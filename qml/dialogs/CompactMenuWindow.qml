@@ -19,9 +19,13 @@ Window {
 
     property var items: []
     property rect screenArea: Qt.rect(0, 0, 0, 0)
+    // 界面缩放系数，由 CompactWindow 传入；菜单是独立窗口，拿不到父级属性。
+    property real scaleFactor: 1.0
 
-    readonly property int itemHeight: 34
-    readonly property int menuWidth: 208
+    readonly property int pad: Math.round(4 * menuWindow.scaleFactor)
+    readonly property int itemHeight: Math.round(34 * menuWindow.scaleFactor)
+    readonly property int separatorHeight: Math.round(9 * menuWindow.scaleFactor)
+    readonly property int menuWidth: Math.round(208 * menuWindow.scaleFactor)
     // 独立顶层窗口没有 RinUI 的窗口材质兜底。主题切换 / 首帧未就绪时，
     // Theme 里可能取到 null 或无效颜色，窗口会整块透明、只剩文字浮在桌面上。
     // 这里统一兜底成不透明底色，并校验主题色本身确实不透明。
@@ -55,12 +59,13 @@ Window {
             var theme = Theme.currentTheme
             if (theme && theme.appearance
                     && theme.appearance.windowRadius !== undefined) {
-                return theme.appearance.windowRadius
+                return Math.round(theme.appearance.windowRadius
+                                  * menuWindow.scaleFactor)
             }
         } catch (error) {
             // 同上。
         }
-        return 8
+        return Math.round(8 * menuWindow.scaleFactor)
     }
 
     width: menuWidth
@@ -74,10 +79,10 @@ Window {
     flags: Qt.Popup | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
 
     function measure(list) {
-        var total = 8
+        var total = menuWindow.pad * 2
         var count = list ? list.length : 0
         for (var i = 0; i < count; ++i) {
-            total += list[i].separator ? 9 : itemHeight
+            total += list[i].separator ? separatorHeight : itemHeight
         }
         return total
     }
@@ -87,14 +92,15 @@ Window {
         closeMenu()
         items = list
         screenArea = area
-        var minX = area.x + 4
-        var minY = area.y + 4
-        var maxX = area.x + area.width - width - 4
-        var maxY = area.y + area.height - height - 4
+        var pad = menuWindow.pad
+        var minX = area.x + pad
+        var minY = area.y + pad
+        var maxX = area.x + area.width - width - pad
+        var maxY = area.y + area.height - height - pad
         var xPos = screenX - width
-        var yPos = screenY - height - 4
+        var yPos = screenY - height - pad
         if (yPos < minY) {
-            yPos = screenY + 4
+            yPos = screenY + pad
         }
         x = Math.min(Math.max(xPos, minX), Math.max(minX, maxX))
         y = Math.min(Math.max(yPos, minY), Math.max(minY, maxY))
@@ -108,10 +114,11 @@ Window {
         closeMenu()
         items = list
         screenArea = area
-        var minX = area.x + 4
-        var minY = area.y + 4
-        var maxX = area.x + area.width - width - 4
-        var maxY = area.y + area.height - height - 4
+        var pad = menuWindow.pad
+        var minX = area.x + pad
+        var minY = area.y + pad
+        var maxX = area.x + area.width - width - pad
+        var maxY = area.y + area.height - height - pad
         var xPos = screenX + 2
         var yPos = screenY + 2
         if (xPos > maxX) {
@@ -167,7 +174,7 @@ Window {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: parent.top
-        anchors.margins: 4
+        anchors.margins: menuWindow.pad
         spacing: 0
 
         Repeater {
@@ -179,13 +186,17 @@ Window {
                 required property int index
                 required property var modelData
 
+                readonly property int iconPx: Math.round(
+                    16 * menuWindow.scaleFactor)
+
                 width: contentColumn.width
-                height: modelData.separator ? 9 : menuWindow.itemHeight
+                height: modelData.separator
+                    ? menuWindow.separatorHeight : menuWindow.itemHeight
 
                 Rectangle {
                     visible: !rowItem.modelData.separator
                     anchors.fill: parent
-                    radius: 4
+                    radius: Math.round(4 * menuWindow.scaleFactor)
                     color: rowMouse.containsMouse
                         ? Theme.currentTheme.colors.subtleSecondaryColor
                         : "transparent"
@@ -193,8 +204,8 @@ Window {
 
                 Rectangle {
                     visible: rowItem.modelData.separator === true
-                    x: 8
-                    width: parent.width - 16
+                    x: Math.round(8 * menuWindow.scaleFactor)
+                    width: parent.width - Math.round(16 * menuWindow.scaleFactor)
                     height: 1
                     anchors.verticalCenter: parent.verticalCenter
                     color: Theme.currentTheme.colors.dividerBorderColor
@@ -203,15 +214,15 @@ Window {
                 Row {
                     visible: !rowItem.modelData.separator
                     anchors.left: parent.left
-                    anchors.leftMargin: 10
+                    anchors.leftMargin: Math.round(10 * menuWindow.scaleFactor)
                     anchors.verticalCenter: parent.verticalCenter
-                    spacing: 10
+                    spacing: Math.round(10 * menuWindow.scaleFactor)
 
                     AppIcon {
-                        width: 16
-                        height: 16
+                        width: rowItem.iconPx
+                        height: rowItem.iconPx
                         iconKey: rowItem.modelData.icon || ""
-                        iconSize: 16
+                        iconSize: rowItem.iconPx
                         tint: rowItem.modelData.enabled === false
                             ? Theme.currentTheme.colors.textSecondaryColor
                             : (rowItem.modelData.danger
@@ -221,7 +232,9 @@ Window {
 
                     Text {
                         anchors.verticalCenter: parent.verticalCenter
-                        font.pixelSize: Theme.currentTheme.typography.bodySize
+                        font.pixelSize: Math.round(
+                            Theme.currentTheme.typography.bodySize
+                            * menuWindow.scaleFactor)
                         color: rowItem.modelData.enabled === false
                             ? Theme.currentTheme.colors.textSecondaryColor
                             : (rowItem.modelData.danger

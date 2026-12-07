@@ -3,6 +3,46 @@
 本文件记录 Rin Launcher 的用户可见变更。更早版本见
 [Releases](https://github.com/yixuan0826/RinLauncher/releases)。
 
+## 1.2.9-pre（Remielle / 1.3.0 预发布）— 2026-12-07
+
+> **预发布**：运行时升到 Python 3.15.2，界面字体换成 MiSans 常规字重，
+> 启动台缩放改成整块界面一起缩放。资产仍为 `RinLauncher.zip`，不提供安装器、未签名。
+
+### 变更
+
+- **运行时升到 Python 3.15.2**：`requires-python` 提到 `>=3.15`，CI 两个
+  workflow 的 `python-version` 同步改成 `3.15`。Nuitka 从 4.3.5 升到 4.4.1
+  （4.4.1 才把 3.15 移进正式支持列表），PySide6 升到 6.12.1，ruff 的
+  `target-version` 改成 `py315`。
+- **字体换回 MiSans 常规字重**：1.2.8-pre 误用了 MiSans L3 —— 那个文件只含
+  生僻字，正文全部回落宋体。本版改为 Regular / Demibold / Bold 三个 OTF，
+  正文、卡片标题、加粗各自命中对应字重。随包附 `LICENSE-MiSans.txt`，关于页
+  也加了一条 MiSans 鸣谢（许可协议要求注明）。
+- **启动台缩放改为整体缩放**：设置 → 窗口 → 启动台缩放现在同时改窗口尺寸、
+  格子、字号、间距、圆角、迷你条和右键菜单。以前只乘了格子边长，设置页写的
+  「只放大格子与字号」和实际行为还对不上。
+
+### 修复
+
+- 删掉 6 个只定义、没人调用的函数：`atomic_write_bytes`、`_app_command`、
+  `_query_task_exists`、`disable_process`、`reset_process`、
+  `run_on_startup_enabled`。
+
+### 构建
+
+- zip 体积门禁从 75 MiB 提到 100 MiB：三个 MiSans 字重共 19.7 MB。
+- `requirements-build.txt` 只留 `nuitka>=4.4.1`。`ordered-set` 与
+  `zstandard` 在 `rin_launcher/`、`scripts/` 里都没有 import，`zstandard`
+  也只挂在 Nuitka 的 onefile / app 模式上，本项目用 standalone。
+
+### 已知事项
+
+- MiSans 的 `usWeightClass` 是 330 / 450 / 630，不是标准的 400 / 600 / 700。
+  QML 里想要 Demibold 得写 `font.weight: 450`，写 `Font.DemiBold`（600）
+  会命中 Bold。
+- RinUI 内部组件仍用 `Font.DemiBold`，那部分文字会落到 Bold，比设计稿粗一档。
+- Win10 22H2 仍未在本轮复测，正式验证以 CI 产物为准。
+
 ## 1.2.8-pre（Remielle / 1.3.0 预发布）— 2026-11-30
 
 > **预发布**：1.3.0 早期预览版，代号改为 **Remielle**。本版随包内置

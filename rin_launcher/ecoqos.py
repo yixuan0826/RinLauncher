@@ -159,14 +159,6 @@ def enable_process() -> bool:
     return _set_process(True)
 
 
-def disable_process() -> bool:
-    return _set_process(False)
-
-
-def reset_process() -> bool:
-    return _set_process(None)
-
-
 def available() -> bool:
     """当前系统是否至少支持线程级 EcoQoS（调用一次探测）。"""
     return sys.platform == "win32" and _load_api() is not None

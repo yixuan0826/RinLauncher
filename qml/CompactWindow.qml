@@ -30,10 +30,13 @@ Window {
     // ── 形态 ──
     // 窗口与卡片同尺寸：系统材质与圆角直接作用在窗口上，外面不套透明边，
     // 也就没有那一圈「玻璃边框」。投影交给系统，QML 不再自绘。
-    readonly property int edgeMargin: 16      // 贴边时与桌面边缘的距离
-    readonly property int contentMargin: 16   // 卡片内的内容留白
-    // 圆角直接用 RinUI 主题令牌（Win11 默认 8px），不另起一套数值。
-    readonly property int cardRadius: Theme.currentTheme.appearance.windowRadius
+    // 界面缩放系数（设置 → 窗口 → 界面缩放）。全窗口的几何都乘它，
+    // 包括圆角：只放大格子会让 140% 下的小窗看着像一堆积木塞进小盒子。
+    property real uiScale: 1.0
+    readonly property int edgeMargin: Math.round(16 * uiScale)
+    readonly property int contentMargin: Math.round(16 * uiScale)
+    readonly property int cardRadius: Math.round(
+        Theme.currentTheme.appearance.windowRadius * uiScale)
     // 两种形态各用各的圆角：完整窗口跟系统令牌，迷你条做成胶囊。
     readonly property int surfaceRadius: miniMode
         ? Math.round(height / 2) : cardRadius
@@ -55,7 +58,7 @@ Window {
         (100 - Math.max(0, Math.min(90, transparencyValue))) / 100)
 
     // 迷你条：3×44 图标 + 2×96 存储卡 + 36 更多 + 内外边距与间距。
-    width: normalMode ? 400 : 404
+    width: Math.round((normalMode ? 400 : 404) * uiScale)
     // 主屏可用高度由 Python 注入（多显示器下 Screen.* 会跟着窗口所在屏幕跑，
     // 不能用来算「主屏的一半」）。没注入时退回 Screen 的单屏行为。
     property int primaryX: 0
@@ -64,7 +67,13 @@ Window {
     property int primaryHeight: 0
     readonly property int availableHeight: primaryHeight > 0
         ? primaryHeight : Screen.desktopAvailableHeight
-    height: normalMode ? Math.max(400, Math.round(availableHeight / 2)) : 56
+    // 完整模式取「半屏」与 400×缩放 的较大者，再夹在屏幕内：缩放调大后
+    // 内容会变高，继续钉死半屏会把底部系统控制条挤出去。
+    height: normalMode
+        ? Math.min(availableHeight - edgeMargin * 2,
+                   Math.max(Math.round(400 * uiScale),
+                            Math.round(availableHeight / 2)))
+        : Math.round(56 * uiScale)
     visible: false
     color: "transparent"
     title: qsTr("启动台")
@@ -106,8 +115,6 @@ Window {
     property var usbDevices: []
     // 全局磁贴尺寸档位：small / medium / large。
     property string tileSizeMode: "medium"
-    // 界面缩放系数（设置 → 窗口 → 界面缩放）。
-    property real uiScale: 1.0
     // 面板 + 存储行的内容签名：一致就不重建格子，避免每 2.5 秒闪一下。
     property string slotsSignature: ""
 
@@ -234,31 +241,31 @@ Window {
             anchors.fill: card
             anchors.margins: compact.contentMargin
             visible: compact.normalMode
-            spacing: 12
+            spacing: Math.round(12 * compact.uiScale)
 
             // ── 标题条 ──
             Item {
                 Layout.fillWidth: true
-                Layout.preferredHeight: 48
+                Layout.preferredHeight: Math.round(48 * compact.uiScale)
 
                 RowLayout {
                     anchors.fill: parent
-                    spacing: 8
+                    spacing: Math.round(8 * compact.uiScale)
 
                     // 应用自己的图标，不加底板；右边跟着「启动台」三个字。
                     AppIcon {
                         Layout.alignment: Qt.AlignVCenter
                         iconKey: "url:" + Qt.resolvedUrl("../assets/icon.png")
-                        iconSize: 24
+                        iconSize: Math.round(24 * compact.uiScale)
                     }
 
                     Text {
                         Layout.alignment: Qt.AlignVCenter
-                        // objectName 给无头验收脚本定位用。
+                        // 无头验收脚本靠这个 objectName 定位标题。
                         objectName: "compactTitle"
-                        // 用 RinUI 的 Body Strong 尺寸，标题不靠大字号撑场面。
-                        font.pixelSize: Theme.currentTheme.typography.bodyStrongSize
-                        font.weight: Font.DemiBold
+                        font.pixelSize: Math.round(
+                            Theme.currentTheme.typography.bodyStrongSize * compact.uiScale)
+                        font.weight: 450   // Demibold
                         color: Theme.currentTheme.colors.textColor
                         text: qsTr("启动台")
                     }
@@ -266,8 +273,8 @@ Window {
                     Item { Layout.fillWidth: true }
 
                     ToolButton {
-                        Layout.preferredWidth: 32
-                        Layout.preferredHeight: 32
+                        Layout.preferredWidth: Math.round(32 * compact.uiScale)
+                        Layout.preferredHeight: Math.round(32 * compact.uiScale)
                         icon.name: "ic_fluent_edit_20_regular"
                         ToolTip.text: qsTr("编辑启动台")
                         ToolTip.visible: hovered
@@ -278,8 +285,8 @@ Window {
                     ToolButton {
                         id: moreButton
                         objectName: "compactMoreButton"
-                        Layout.preferredWidth: 32
-                        Layout.preferredHeight: 32
+                        Layout.preferredWidth: Math.round(32 * compact.uiScale)
+                        Layout.preferredHeight: Math.round(32 * compact.uiScale)
                         icon.name: "ic_fluent_more_vertical_20_regular"
                         ToolTip.text: qsTr("更多")
                         ToolTip.visible: hovered
@@ -304,7 +311,7 @@ Window {
                 objectName: "panel"
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                Layout.minimumHeight: 104
+                Layout.minimumHeight: Math.round(104 * compact.uiScale)
                 slots: compact.panelSlots
                 sizeMode: compact.tileSizeMode
                 scaleFactor: compact.uiScale
@@ -321,6 +328,7 @@ Window {
             // ── 第三行：存储位置 + 磁盘入口 ──
             CompactStorageRow {
                 Layout.fillWidth: true
+                scaleFactor: compact.uiScale
                 storage: compact.storage
                 slots: compact.storageSlots
                 usbDevices: compact.usbDevices
@@ -346,7 +354,8 @@ Window {
             SystemControlBar {
                 objectName: "systemControlBar"
                 Layout.fillWidth: true
-                Layout.preferredHeight: 66
+                Layout.preferredHeight: Math.round(66 * compact.uiScale)
+                scaleFactor: compact.uiScale
             }
         }
 
@@ -356,6 +365,7 @@ Window {
         CompactMiniBar {
             anchors.fill: parent
             visible: compact.miniMode
+            scaleFactor: compact.uiScale
             panelSlots: compact.panelSlots
             storage: compact.storage
             usbDevices: compact.usbDevices
@@ -390,8 +400,10 @@ Window {
             id: toast
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.bottom: parent.bottom
+            scaleFactor: compact.uiScale
             // 完整模式给底部系统控制条留位置；迷你条贴着卡片底部即可。
-            anchors.bottomMargin: compact.normalMode ? 128 : 6
+            anchors.bottomMargin: Math.round(
+                (compact.normalMode ? 128 : 6) * compact.uiScale)
         }
     }
 
@@ -403,6 +415,7 @@ Window {
     // 立刻关掉、坐标也会被重置，做不出可用的浮层。
     CompactMenuWindow {
         id: compactMenu
+        scaleFactor: compact.uiScale
     }
 
     function menuArea() {

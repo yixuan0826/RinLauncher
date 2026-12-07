@@ -11,7 +11,19 @@ import RinUI
 RowLayout {
     id: root
 
-    spacing: 8
+    // 界面缩放系数，由 CompactWindow 传入。
+    property real scaleFactor: 1.0
+
+    readonly property int gap: Math.round(8 * root.scaleFactor)
+    readonly property int cardHeight: Math.round(66 * root.scaleFactor)
+    readonly property int toggleWidth: Math.round(100 * root.scaleFactor)
+    readonly property int iconPx: Math.round(20 * root.scaleFactor)
+    readonly property int titleSize: Math.round(
+        Theme.currentTheme.typography.bodyStrongSize * root.scaleFactor)
+    readonly property int captionPx: Math.round(
+        Theme.currentTheme.typography.captionSize * root.scaleFactor)
+
+    spacing: root.gap
 
     // context property 在窗口销毁阶段会先变成 null，用带保护的别名承接，
     // 免得引擎析构时刷一屏 “Cannot read property of null”。
@@ -88,34 +100,35 @@ RowLayout {
         objectName: "systemVolumeCard"
 
         Layout.fillWidth: true
-        Layout.minimumWidth: 144
-        Layout.preferredWidth: 160
-        Layout.preferredHeight: 66
+        Layout.minimumWidth: Math.round(144 * root.scaleFactor)
+        Layout.preferredWidth: Math.round(160 * root.scaleFactor)
+        Layout.preferredHeight: root.cardHeight
         hoverable: true
         padding: 0
-        radius: Theme.currentTheme.appearance.windowRadius
+        radius: Math.round(
+            Theme.currentTheme.appearance.windowRadius * root.scaleFactor)
         border.width: 0
 
         ColumnLayout {
             anchors.fill: parent
-            anchors.leftMargin: 12
-            anchors.rightMargin: 12
-            anchors.topMargin: 6
-            anchors.bottomMargin: 4
+            anchors.leftMargin: Math.round(12 * root.scaleFactor)
+            anchors.rightMargin: Math.round(12 * root.scaleFactor)
+            anchors.topMargin: Math.round(6 * root.scaleFactor)
+            anchors.bottomMargin: Math.round(4 * root.scaleFactor)
             spacing: 0
 
             RowLayout {
                 Layout.fillWidth: true
-                spacing: 6
+                spacing: Math.round(6 * root.scaleFactor)
 
                 Item {
-                    Layout.preferredWidth: 20
-                    Layout.preferredHeight: 20
+                    Layout.preferredWidth: root.iconPx
+                    Layout.preferredHeight: root.iconPx
 
                     AppIcon {
                         anchors.fill: parent
                         iconKey: root.volumeIcon()
-                        iconSize: 20
+                        iconSize: root.iconPx
                         tint: root.mutedValue ? root.textSub : root.activeText
                     }
 
@@ -131,8 +144,8 @@ RowLayout {
                 Label {
                     text: qsTr("音量")
                     color: root.textMain
-                    font.pixelSize: Theme.currentTheme.typography.bodyStrongSize
-                    font.weight: Font.DemiBold
+                    font.pixelSize: root.titleSize
+                    font.weight: 450   // Demibold
                 }
 
                 Item { Layout.fillWidth: true }
@@ -140,7 +153,7 @@ RowLayout {
                 Label {
                     text: Math.round(root.volumeValue * 100) + "%"
                     color: root.textSub
-                    font.pixelSize: Theme.currentTheme.typography.captionSize
+                    font.pixelSize: root.captionPx
                 }
             }
 
@@ -148,12 +161,12 @@ RowLayout {
                 id: volumeSlider
 
                 Layout.fillWidth: true
-                Layout.preferredHeight: 28
+                Layout.preferredHeight: Math.round(28 * root.scaleFactor)
                 from: 0
                 to: 100
                 stepSize: 1
-                handleSize: 14
-                trackHeight: 4
+                handleSize: Math.round(14 * root.scaleFactor)
+                trackHeight: Math.round(4 * root.scaleFactor)
                 onMoved: SystemControls.setVolume(value / 100)
             }
         }
@@ -181,34 +194,35 @@ RowLayout {
         id: wifiCard
         objectName: "systemWifiCard"
 
-        Layout.preferredWidth: 100
-        Layout.preferredHeight: 66
-        Layout.minimumWidth: 100
+        Layout.preferredWidth: root.toggleWidth
+        Layout.preferredHeight: root.cardHeight
+        Layout.minimumWidth: root.toggleWidth
         hoverable: true
         padding: 0
-        radius: Theme.currentTheme.appearance.windowRadius
+        radius: Math.round(
+            Theme.currentTheme.appearance.windowRadius * root.scaleFactor)
         border.width: 0
         color: root.background(root.wifiEnabledValue, wifiMouse.containsMouse)
 
         ColumnLayout {
             anchors.fill: parent
-            anchors.leftMargin: 9
-            anchors.rightMargin: 8
-            anchors.topMargin: 8
-            anchors.bottomMargin: 8
-            spacing: 2
+            anchors.leftMargin: Math.round(9 * root.scaleFactor)
+            anchors.rightMargin: root.gap
+            anchors.topMargin: root.gap
+            anchors.bottomMargin: root.gap
+            spacing: Math.round(2 * root.scaleFactor)
 
             RowLayout {
                 Layout.fillWidth: true
-                spacing: 5
+                spacing: Math.round(5 * root.scaleFactor)
 
                 AppIcon {
-                    Layout.preferredWidth: 20
-                    Layout.preferredHeight: 20
+                    Layout.preferredWidth: root.iconPx
+                    Layout.preferredHeight: root.iconPx
                     iconKey: root.wifiEnabledValue
                         ? "ic_fluent_wifi_1_20_regular"
                         : "ic_fluent_wifi_off_20_regular"
-                    iconSize: 20
+                    iconSize: root.iconPx
                     tint: root.wifiEnabledValue ? root.activeText : root.textSub
                     opacity: root.wifiAvailableValue ? 1 : 0.55
                 }
@@ -218,8 +232,8 @@ RowLayout {
                     objectName: "wifiTitleLabel"
                     text: qsTr("Wi-Fi")
                     color: root.wifiEnabledValue ? root.activeText : root.textMain
-                    font.pixelSize: Theme.currentTheme.typography.bodyStrongSize
-                    font.weight: Font.DemiBold
+                    font.pixelSize: root.titleSize
+                    font.weight: 450   // Demibold
                     elide: Text.ElideRight
                 }
             }
@@ -230,7 +244,7 @@ RowLayout {
                 Layout.fillWidth: true
                 text: root.wifiStatus()
                 color: root.textSub
-                font.pixelSize: Theme.currentTheme.typography.captionSize
+                font.pixelSize: root.captionPx
                 elide: Text.ElideRight
             }
         }
@@ -255,32 +269,33 @@ RowLayout {
         id: hotspotCard
         objectName: "systemHotspotCard"
 
-        Layout.preferredWidth: 100
-        Layout.preferredHeight: 66
-        Layout.minimumWidth: 100
+        Layout.preferredWidth: root.toggleWidth
+        Layout.preferredHeight: root.cardHeight
+        Layout.minimumWidth: root.toggleWidth
         hoverable: true
         padding: 0
-        radius: Theme.currentTheme.appearance.windowRadius
+        radius: Math.round(
+            Theme.currentTheme.appearance.windowRadius * root.scaleFactor)
         border.width: 0
         color: root.background(root.hotspotEnabledValue, hotspotMouse.containsMouse)
 
         ColumnLayout {
             anchors.fill: parent
-            anchors.leftMargin: 9
-            anchors.rightMargin: 8
-            anchors.topMargin: 8
-            anchors.bottomMargin: 8
-            spacing: 2
+            anchors.leftMargin: Math.round(9 * root.scaleFactor)
+            anchors.rightMargin: root.gap
+            anchors.topMargin: root.gap
+            anchors.bottomMargin: root.gap
+            spacing: Math.round(2 * root.scaleFactor)
 
             RowLayout {
                 Layout.fillWidth: true
-                spacing: 5
+                spacing: Math.round(5 * root.scaleFactor)
 
                 AppIcon {
-                    Layout.preferredWidth: 20
-                    Layout.preferredHeight: 20
+                    Layout.preferredWidth: root.iconPx
+                    Layout.preferredHeight: root.iconPx
                     iconKey: "ic_fluent_router_20_regular"
-                    iconSize: 20
+                    iconSize: root.iconPx
                     tint: root.hotspotEnabledValue ? root.activeText : root.textSub
                     opacity: root.hotspotAvailableValue ? 1 : 0.55
                 }
@@ -290,8 +305,8 @@ RowLayout {
                     objectName: "hotspotTitleLabel"
                     text: qsTr("热点")
                     color: root.hotspotEnabledValue ? root.activeText : root.textMain
-                    font.pixelSize: Theme.currentTheme.typography.bodyStrongSize
-                    font.weight: Font.DemiBold
+                    font.pixelSize: root.titleSize
+                    font.weight: 450   // Demibold
                     elide: Text.ElideRight
                 }
             }
@@ -302,7 +317,7 @@ RowLayout {
                 Layout.fillWidth: true
                 text: root.hotspotStatus()
                 color: root.textSub
-                font.pixelSize: Theme.currentTheme.typography.captionSize
+                font.pixelSize: root.captionPx
                 elide: Text.ElideRight
             }
         }

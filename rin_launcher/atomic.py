@@ -46,29 +46,3 @@ def atomic_write_text(path: Path, text: str, encoding: str = "utf-8") -> bool:
         logger.exception("Failed to atomically write %s", target)
         return False
 
-
-def atomic_write_bytes(path: Path, data: bytes) -> bool:
-    """二进制版本（图标、清单等小文件）。"""
-    target = Path(path)
-    try:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        handle = tempfile.NamedTemporaryFile(
-            mode="wb", dir=str(target.parent), prefix=f".{target.name}.",
-            suffix=".tmp", delete=False)
-        temporary = Path(handle.name)
-        try:
-            with handle:
-                handle.write(data)
-                handle.flush()
-                os.fsync(handle.fileno())
-            os.replace(temporary, target)
-            return True
-        except BaseException:
-            try:
-                temporary.unlink(missing_ok=True)
-            except OSError:
-                pass
-            raise
-    except OSError:
-        logger.exception("Failed to atomically write %s", target)
-        return False

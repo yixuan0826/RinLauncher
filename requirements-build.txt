@@ -1,6 +1,8 @@
 # 打包工具链：运行时依赖在 requirements.txt，这里只固定发布构建。
-# Nuitka 4.3.5 与本地 .venv-nuitka 对齐；升级时同步 scripts/build_nuitka.py 的
-# 参数并重跑 zip 体积 / 冷启动冒烟。
-nuitka==4.3.5
-ordered-set==4.1.0
-zstandard==0.25.0
+# Nuitka 4.4.1 起把 Python 3.15 移进正式支持表（4.3.5 里它只是 partially supported）；
+# 升级时同步 scripts/build_nuitka.py 的参数并重跑 zip 体积 / 冷启动冒烟。
+#
+# ordered-set 与 zstandard 不再列：前者已不在 Nuitka 的 requires_dist 里，后者只挂在
+# onefile / app 两个 extra 上；本项目走 --mode=standalone、主 exe 用外部 upx.exe 压缩，
+# 两者都用不到。将来若改用 --onefile，先把 zstandard 加回来。
+nuitka>=4.4.1

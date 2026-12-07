@@ -7,6 +7,8 @@ Item {
     id: tile
 
     property var slot: null
+    // 界面缩放系数，由 CompactRow 传入。
+    property real scaleFactor: 1.0
 
     signal activated(var slot)
     // 右键菜单：坐标是全局屏幕坐标（mapToGlobal），菜单窗口直接使用。
@@ -17,13 +19,17 @@ Item {
     readonly property bool disabled: slot ? slot.enabled === false : false
     // 格子只有 50~76px，字号得再收一点，否则「启动台设置」这种五字标题
     // 会折成 4+1 两行，第二行孤零零一个字很难看。
-    readonly property int labelSize: Theme.currentTheme.typography.captionSize
+    readonly property int labelSize: Math.round(
+        Theme.currentTheme.typography.captionSize * tile.scaleFactor)
     // 标题最多两行。行高用 RinUI 的 Caption 行高（16px），别自己估。
-    readonly property int labelLineHeight: Theme.currentTheme.typography.captionLineHeight
+    readonly property int labelLineHeight: Math.round(
+        Theme.currentTheme.typography.captionLineHeight * tile.scaleFactor)
     readonly property int labelBlock: labelLineHeight * 2
     // 图标给两行标题让位：剩下的空间里取大（但不超过原来的比例），至少 14。
-    readonly property real iconSize: Math.max(14, Math.min(
-        Math.round(width * 0.36), height - labelBlock - 5 - 8))
+    readonly property real iconSize: Math.max(
+        Math.round(14 * tile.scaleFactor),
+        Math.min(Math.round(width * 0.36),
+                 height - labelBlock - Math.round(13 * tile.scaleFactor)))
 
     width: 76
     height: width
@@ -37,7 +43,8 @@ Item {
 
     Rectangle {
         anchors.fill: parent
-        radius: Theme.currentTheme.appearance.windowRadius
+        radius: Math.round(
+            Theme.currentTheme.appearance.windowRadius * tile.scaleFactor)
         // Fluent 2：悬停用 subtle fill secondary，按下再暗一档。
         color: pointer.pressed
             ? Theme.currentTheme.colors.subtleTertiaryColor
@@ -55,8 +62,8 @@ Item {
 
     Column {
         anchors.centerIn: parent
-        width: parent.width - 6
-        spacing: 5
+        width: parent.width - Math.round(6 * tile.scaleFactor)
+        spacing: Math.round(5 * tile.scaleFactor)
 
         AppIcon {
             anchors.horizontalCenter: parent.horizontalCenter
@@ -98,10 +105,10 @@ Item {
     AppIcon {
         anchors.right: parent.right
         anchors.top: parent.top
-        anchors.margins: 2
+        anchors.margins: Math.round(2 * tile.scaleFactor)
         visible: !!tile.slot && tile.slot.admin === true
         iconKey: "ic_fluent_shield_20_regular"
-        iconSize: 11
+        iconSize: Math.round(11 * tile.scaleFactor)
         tint: Theme.currentTheme.colors.textSecondaryColor
     }
 
