@@ -256,13 +256,39 @@ def _trim_payload(target: Path) -> None:
     print(f"[nuitka] trimmed {removed} unused Qt files")
 
 
+# Nuitka 的 pyside6 插件按 QML 依赖收集 Qt DLL，但 Qt 6 把 WorkerScript 拆成了
+# 独立 DLL，而 Qt6Qml.dll 在 C++ 侧硬依赖它。插件看不到这层依赖，某轮 QML 没有
+# 直接用到 WorkerScript 就会漏收 —— 冻结包启动时 QtQuick.pyd 加载失败，表现为
+# 一句没有详情的 ImportError。这里在裁剪后兜底补回，并写进必需清单防回归。
+REQUIRED_QT_DLLS = ("Qt6QmlWorkerScript",)
+
+
+def _restore_required_qt_dlls(target: Path) -> None:
+    """补回 Nuitka 漏收的 Qt 运行时硬依赖 DLL。"""
+    import PySide6
+
+    source_dir = Path(PySide6.__file__).resolve().parent
+    for stem in REQUIRED_QT_DLLS:
+        dest = target / f"{stem}.dll"
+        if dest.is_file():
+            continue
+        origin = source_dir / f"{stem}.dll"
+        if not origin.is_file():
+            print(f"[nuitka] WARNING: {stem}.dll missing from PySide6, "
+                  "the frozen package will fail to start")
+            continue
+        shutil.copy2(origin, dest)
+        print(f"[nuitka] restored {stem}.dll "
+              f"({origin.stat().st_size / 1048576:.1f} MB)")
+
+
 def _check_payload(target: Path) -> None:
     required = (
         target / "RinLauncher.exe",
         target / "qml" / "CompactWindow.qml",
         target / "assets" / "icon.ico",
         target / "repair.ps1",
-    )
+    ) + tuple(target / f"{stem}.dll" for stem in REQUIRED_QT_DLLS)
     missing = [str(path.relative_to(target)) for path in required if not path.exists()]
     if missing:
         raise SystemExit("payload is missing: " + ", ".join(missing))
@@ -421,6 +447,7 @@ def main(argv: list[str] | None = None) -> int:
     TARGET.parent.mkdir(parents=True, exist_ok=True)
     shutil.move(str(produced), str(TARGET))
     _trim_payload(TARGET)
+    _restore_required_qt_dlls(TARGET)
     # 构建目录里还剩 C 源码 / obj；留着方便排查，CI 的 build/ 不会进包。
     _check_payload(TARGET)
     if upx is not None:
