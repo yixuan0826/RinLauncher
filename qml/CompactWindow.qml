@@ -41,6 +41,14 @@ Window {
     readonly property int surfaceRadius: miniMode
         ? Math.round(height / 2) : cardRadius
 
+    // Win10 没有 DWM 圆角，rin_launcher/main.py 的 _update_compact_region()
+    // 会拿这个半径调 SetWindowRgn，把窗口连同系统材质一起裁成圆角；卡片自己的
+    // radius 必须跟它一致，否则四角会露出一圈方形材质。尺寸变化 Python 已经连了
+    // widthChanged / heightChanged，但主题令牌或形态切换只改半径、不动尺寸，
+    // 所以这里显式再对外发一次，Python 侧接上就能重新裁切。
+    signal regionRadiusChanged(int radius)
+    onSurfaceRadiusChanged: compact.regionRadiusChanged(surfaceRadius)
+
     // normal = 完整启动台；mini = 单行工具条。
     property string windowMode: "normal"
     property string windowCorner: "bottom-right"
@@ -127,6 +135,12 @@ Window {
         tileSizeMode = ["small", "medium", "large"].indexOf(value) >= 0
             ? value : "medium"
         var scale = Number(settings.windowScale || 1.0)
+        // 「跟随系统缩放」时自定义百分比完全不参与：固定 1.0，尺寸交给
+        // Windows 的 DPI 缩放。设置在 pages/settings/WindowSettingsPage.qml。
+        if (String(settings.windowScaleMode || "custom") === "system") {
+            uiScale = 1.0
+            return
+        }
         uiScale = Math.max(0.8, Math.min(1.4, isFinite(scale) ? scale : 1.0))
     }
 

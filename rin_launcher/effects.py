@@ -74,6 +74,26 @@ def apply_bottom_layer(window: Any) -> None:
         logger.debug("Failed to push window to the bottom layer", exc_info=True)
 
 
+def region_geometry(
+        width: float, height: float, radius: int, ratio: float = 1.0,
+) -> tuple[int, int, int] | None:
+    """把逻辑尺寸与半径换算成 ``SetWindowRgn`` 用的物理像素。
+
+    返回 ``(宽, 高, 半径)``；尺寸非法时返回 ``None``。半径夹在
+    ``min(宽, 高) // 2`` 以内 —— 超过半高，``CreateRoundRectRgn`` 画出来的
+    就不是圆角而是两端尖的梭形。
+    """
+    if ratio <= 0:
+        return None
+    physical_width = int(round(float(width) * ratio))
+    physical_height = int(round(float(height) * ratio))
+    if physical_width <= 0 or physical_height <= 0:
+        return None
+    limit = min(physical_width, physical_height) // 2
+    physical_radius = max(0, min(int(round(float(radius) * ratio)), limit))
+    return physical_width, physical_height, physical_radius
+
+
 def apply_round_window_region(window: Any, radius: int) -> bool:
     """Win10 上没有 DWM 圆角：用 ``SetWindowRgn`` 把窗口裁成圆角矩形。
 
@@ -92,12 +112,11 @@ def apply_round_window_region(window: Any, radius: int) -> bool:
     try:
         ratio = float(window.devicePixelRatio()) if hasattr(
             window, "devicePixelRatio") else 1.0
-        width = int(round(float(window.width()) * ratio))
-        height = int(round(float(window.height()) * ratio))
-        if width <= 0 or height <= 0:
+        geometry = region_geometry(
+            float(window.width()), float(window.height()), int(radius), ratio)
+        if geometry is None:
             return False
-        physical_radius = max(0, min(
-            int(round(float(radius) * ratio)), min(width, height) // 2))
+        width, height, physical_radius = geometry
         if physical_radius <= 0:
             return True
         from ctypes import wintypes

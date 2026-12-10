@@ -1,4 +1,4 @@
-"""为打包目录生成 ``install-manifest.json``（路径 + SHA-256）。
+"""为打包目录生成 ``install-manifest.json``（路径 + SHA-256 + 构建信息）。
 
 用法::
 
@@ -8,20 +8,34 @@
 * 只收录安装产物；``data/``（用户配置 / 日志 / 图标）、``updates/``、
   ``backup-*`` 与清单自身不进清单。
 * 路径统一用 ``/``，跨平台可读。
+* 清单带 ``build`` 对象（版本 / 提交 / 构建环境 / UPX 状态），运行时由
+  ``ConfigManager.getRuntimeInfo()`` 读出来展示。CI 从 ``GITHUB_*`` 环境变量取，
+  本地用 git 兜底；所有值都是运行时采集，没有写死。
 * 生成后再跑一次校验，确保写出来的清单和磁盘一致。
 """
 
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import hashlib
 import json
+import os
+import platform
+import subprocess
 import sys
+from importlib import metadata
 from pathlib import Path
 
+# 版本读取与四段式转换复用构建脚本里的同一份实现，避免两处规则漂移。
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from build_nuitka import numeric_version, read_version  # noqa: E402
+
+ROOT = Path(__file__).resolve().parent.parent
 MANIFEST_NAME = "install-manifest.json"
 EXCLUDED_DIRS = {"data", "updates", "backups", "logs", "thumbnails"}
 EXCLUDED_PREFIXES = ("backup-",)
+UNKNOWN = "—"
 
 
 def sha256(path: Path) -> str:
@@ -49,12 +63,98 @@ def iter_files(root: Path) -> list[Path]:
     return sorted(files)
 
 
-def build(root: Path, output: Path, version: str = "") -> dict:
+def _git(*args: str) -> str:
+    try:
+        result = subprocess.run(
+            ["git", *args], cwd=ROOT, capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=10, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    if result.returncode != 0:
+        return ""
+    return result.stdout.strip()
+
+
+def _package_version(name: str) -> str:
+    try:
+        return metadata.version(name)
+    except metadata.PackageNotFoundError:
+        return UNKNOWN
+
+
+def _runner() -> str:
+    image = os.environ.get("ImageOS", "").strip() or os.environ.get("RUNNER_OS", "").strip()
+    return f"GitHub Actions {image}" if image else "local"
+
+
+def _ci_run_url() -> str:
+    server = os.environ.get("GITHUB_SERVER_URL", "").strip().rstrip("/")
+    repo = os.environ.get("GITHUB_REPOSITORY", "").strip()
+    run_id = os.environ.get("GITHUB_RUN_ID", "").strip()
+    if not (server and repo and run_id):
+        return ""
+    return f"{server}/{repo}/actions/runs/{run_id}"
+
+
+def _upx_packed(exe: Path) -> bool:
+    """PE 节名以 ``UPX`` 开头就认为已压缩；UPX 会把节名改成 UPX0 / UPX1。"""
+    try:
+        data = exe.read_bytes()
+    except OSError:
+        return False
+    if len(data) < 0x40 or data[:2] != b"MZ":
+        return False
+    pe = int.from_bytes(data[0x3C:0x40], "little")
+    if pe + 24 > len(data) or data[pe:pe + 4] != b"PE\0\0":
+        return False
+    coff = pe + 4
+    sections = int.from_bytes(data[coff + 2:coff + 4], "little")
+    optional = int.from_bytes(data[coff + 16:coff + 18], "little")
+    table = coff + 20 + optional
+    for index in range(sections):
+        start = table + index * 40
+        if start + 8 > len(data):
+            return False
+        if data[start:start + 8].startswith(b"UPX"):
+            return True
+    return False
+
+
+def collect_build(root: Path, version: str = "") -> dict[str, str]:
+    """采集本次构建的元数据；CI 读环境变量，本地用 git 与当前解释器兜底。"""
+    resolved = version or read_version()
+    sha = os.environ.get("GITHUB_SHA", "").strip()
+    timestamp = dt.datetime.now(dt.UTC).replace(microsecond=0)
+    return {
+        "version": resolved,
+        "fileVersion": numeric_version(resolved),
+        "branch": os.environ.get("GITHUB_REF_NAME", "").strip()
+        or _git("rev-parse", "--abbrev-ref", "HEAD"),
+        "commit": sha[:7] if sha else _git("rev-parse", "--short=7", "HEAD"),
+        "commitAuthor": _git("log", "-1", "--format=%an"),
+        "buildTime": timestamp.isoformat().replace("+00:00", "Z"),
+        "runner": _runner(),
+        "python": platform.python_version(),
+        "pyside6": _package_version("PySide6"),
+        "nuitka": _package_version("nuitka"),
+        "upx": "是" if _upx_packed(root / "RinLauncher.exe") else "否",
+        "ciRunUrl": _ci_run_url(),
+    }
+
+
+def build(root: Path, output: Path, version: str = "",
+          build_info: dict[str, str] | None = None) -> dict:
     files = {
         path.relative_to(root).as_posix(): sha256(path)
         for path in iter_files(root)
     }
-    manifest = {"version": version, "files": files}
+    info = dict(build_info) if build_info is not None else collect_build(root, version)
+    manifest = {
+        "version": version or info.get("version", ""),
+        "build": info,
+        "files": files,
+    }
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(
         json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
@@ -100,7 +200,10 @@ def main(argv: list[str] | None = None) -> int:
 
     manifest = build(root, output, args.version)
     problems = verify(root, output)
+    info = manifest["build"]
     print(f"manifest: {len(manifest['files'])} files -> {output}")
+    print(f"build: {info['version']} {info['commit']} runner={info['runner']} "
+          f"upx={info['upx']}")
     if problems:
         for problem in problems:
             print(problem, file=sys.stderr)

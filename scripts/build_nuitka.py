@@ -105,6 +105,11 @@ DROP_QT_DLL_PREFIXES = (
     "qt6labsanimation", "qt6labsfolderlistmodel", "qt6labsplatform",
     "qt6labsqmlmodels", "qt6labssettings", "qt6labssharedimage",
     "qt6labssynchronizer", "qt6labswavefrontmesh",
+    # 1.2.10 起 RinUI 只用 QtQuick.Controls.Basic：全仓库 qml/ 与 RinUI 包里
+    # 没有一处 import QtQuick.Controls.FluentWinUI3，也没有 `QtQuick.NativeStyle`
+    # 与 `Qt/labs/stylekit`。Nuitka 的 pyside6 插件是全量收集，这三套纯属白送。
+    # Windows / Fusion 仍是默认样式解析的候选，按上面的规则保留。
+    "qt6quickcontrols2fluentwinui3", "qt6labsstylekit", "qt6qmlworkerscript",
 )
 DROP_QML_DIRS = (
     "QtWebEngine", "QtWebView", "QtWebChannel", "QtWebSockets",
@@ -117,6 +122,9 @@ DROP_QML_SUBDIRS = (
     "QtQuick/Timeline", "QtQuick/VectorImage", "QtQuick/LocalStorage",
     "QtQuick/Scene2D", "QtQuick/Scene3D", "QtQuick/tooling",
     "QtQuick/Pdf", "QtQuick/Controls/designer",
+    # 与上面的 FluentWinUI3 / stylekit 裁剪配套，QML 模块目录一并删掉。
+    # 注意实际目录名是 Qt/labs/StyleKit（大小写敏感匹配）。
+    "QtQuick/Controls/FluentWinUI3", "Qt/labs/StyleKit",
 )
 DROP_CONTROLS_STYLES = ("Imagine", "Material", "Universal")
 # QtQuick 会 import PySide6.QtOpenGL，不能删；QtOpenGLWidgets 本项目不用。
@@ -285,12 +293,13 @@ def find_upx() -> str | None:
 
 
 def compress_exe(target: Path, upx: str, *, required: bool) -> None:
-    """UPX the launcher exe only.
+    """UPX the launcher exe (the default, always-safe part of the policy).
 
     A/B on 2026-11-23: compressing Qt DLLs/pyds more than doubled frozen cold
-    start (1133 -> 2200 ms), so only the main exe is packed.  ``--best`` (NRV)
-    keeps startup at ~1.24 s; ``--lzma`` was slower to decompress.  The zip
-    still shrinks from 53.9 MB to ~51.8 MB.
+    start (1133 -> 2200 ms), so by default only the main exe is packed.
+    ``--best`` (NRV) keeps startup at ~1.24 s; ``--lzma`` was slower to
+    decompress.  The extra payload pass is opt-in through ``--upx-all`` and is
+    benchmarked in ``docs/nuitka-experiment.md``.
     """
     exe = target / "RinLauncher.exe"
     before = exe.stat().st_size
@@ -308,6 +317,64 @@ def compress_exe(target: Path, upx: str, *, required: bool) -> None:
     print(f"[nuitka] UPX exe: {before / 1048576:.1f} -> {after / 1048576:.1f} MB")
 
 
+def _upx_targets(target: Path) -> list[Path]:
+    """Qt payload files the ``--upx-all`` pass is allowed to touch.
+
+    Nuitka standalone flattens the Qt runtime DLLs into the payload root
+    (``qt6core.dll``, ``qt6quick.dll`` …), so ``PySide6/*.dll`` alone matches
+    nothing.  The pass covers the root ``qt6*.dll`` set, any ``PySide6/*.dll``
+    that does exist, and the Qt plugin DLLs.  ``.pyd`` extension modules and
+    the system runtime copies (``vcruntime*`` / ``msvcp140*``) are excluded on
+    purpose: a bad experiment there breaks the interpreter or antivirus
+    compatibility, and neither carries meaningful size.
+    """
+    files = list(target.glob("qt6*.dll"))
+    pyside = target / "PySide6"
+    if pyside.is_dir():
+        files.extend(pyside.glob("*.dll"))
+        for name in ("qt-plugins", "plugins"):
+            plugin_root = pyside / name
+            if plugin_root.is_dir():
+                files.extend(sorted(plugin_root.rglob("*.dll")))
+    return sorted(set(files))
+
+
+def compress_payload(target: Path, upx: str) -> None:
+    """UPX the Qt DLL payload (``--upx-all``).
+
+    ``--force`` is required: Qt 6.12 ships every Qt DLL with Control Flow Guard
+    enabled, and UPX refuses those PE files (``CantPackException: GUARD_CF
+    enabled PE files are not supported``).  Forcing rewrites the load config and
+    therefore drops the CFG flag — the DLL still loads (probe:
+    ``qt6core.dll`` 10.02 -> 3.38 MB, ``--runtime-info`` clean), but this is a
+    hardening downgrade, not a free win.  Compression is done one file at a time
+    so a single un-packable DLL is recorded and skipped instead of aborting the
+    build; every failure prints ``UPX skipped <path>: <reason>``.
+    """
+    candidates = _upx_targets(target)
+    if not candidates:
+        print("[nuitka] UPX payload: no Qt DLLs found, nothing to compress")
+        return
+    before = sum(path.stat().st_size for path in candidates)
+    packed = 0
+    skipped: list[tuple[str, str]] = []
+    for path in candidates:
+        result = subprocess.run(
+            [upx, "--best", "--force", "--no-progress", "-q", str(path)],
+            capture_output=True, text=True,
+        )
+        if result.returncode == 0:
+            packed += 1
+            continue
+        detail = (result.stderr or result.stdout).strip().replace("\n", " ")
+        skipped.append((path.relative_to(target).as_posix(), detail[:160]))
+    after = sum(path.stat().st_size for path in candidates)
+    print(f"[nuitka] UPX payload: {packed}/{len(candidates)} files, "
+          f"{before / 1048576:.1f} -> {after / 1048576:.1f} MB")
+    for relative, detail in skipped:
+        print(f"[nuitka] UPX skipped {relative}: {detail}")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--zig", action="store_true",
@@ -321,12 +388,15 @@ def main(argv: list[str] | None = None) -> int:
                            help="require UPX and compress the main exe")
     upx_group.add_argument("--no-upx", dest="upx", action="store_false",
                            help="do not compress with UPX")
-    parser.set_defaults(upx=None)
+    upx_group.add_argument("--upx-all", dest="upx_all", action="store_true",
+                           help="also compress Qt DLLs and plugin DLLs "
+                                "(opt-in; costs cold-start time)")
+    parser.set_defaults(upx=None, upx_all=False)
     args = parser.parse_args(argv)
 
     upx = find_upx()
-    if args.upx is True and upx is None:
-        raise SystemExit("--upx requested but upx.exe was not found in PATH")
+    if (args.upx is True or args.upx_all) and upx is None:
+        raise SystemExit("UPX requested but upx.exe was not found in PATH")
     if args.upx is False:
         upx = None
 
@@ -354,7 +424,9 @@ def main(argv: list[str] | None = None) -> int:
     # 构建目录里还剩 C 源码 / obj；留着方便排查，CI 的 build/ 不会进包。
     _check_payload(TARGET)
     if upx is not None:
-        compress_exe(TARGET, upx, required=args.upx is True)
+        compress_exe(TARGET, upx, required=args.upx is True or args.upx_all)
+        if args.upx_all:
+            compress_payload(TARGET, upx)
     elapsed = time.monotonic() - started
     print(f"[nuitka] done in {elapsed:.1f}s, payload {_size_mb(TARGET):.1f} MB")
     return 0

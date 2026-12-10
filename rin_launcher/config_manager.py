@@ -44,6 +44,7 @@ from rin_launcher import (
     app_mode,
     atomic,
     autostart,
+    build_info,
     drives,
     ecoqos,
     logging_setup,
@@ -84,6 +85,14 @@ logger = logging.getLogger(__name__)
 DEFAULT_CONFIG_DIR = Path.home() / "AppData" / "Roaming" / "RinLauncher"
 ASSETS_DIR = runtime.bundle_root() / "assets"
 BUNDLED_ICON_DIR = ASSETS_DIR / "icons" / "lawnicons"
+LICENSE_DIR = ASSETS_DIR / "licenses"
+#: 鸣谢页的许可证入口：QML 传这个名字，映射到 assets/licenses/ 下的本地文件。
+LICENSE_FILES = {
+    "rinlauncher": "LICENSE-RinLauncher.txt",
+    "rinui": "LICENSE-RinUI.txt",
+    "lawnicons": "LICENSE-LawnIcons.txt",
+    "misans": "LICENSE-MiSans.txt",
+}
 
 # ── 常驻小窗的两块 ──────────────────────────────────────────────────
 # 面板：一块「双行」的格子板（最多 PANEL_CAPACITY 格），小窗把它的槽位按行
@@ -606,6 +615,9 @@ class ConfigManager(BackupMixin, NotifyMixin, ThumbsMixin, QObject):
         except (TypeError, ValueError):
             scale = 1.0
         settings["windowScale"] = max(0.8, min(1.4, scale))
+        # 缩放来源：system 时 QML 固定 1.0、只跟 Windows DPI；写坏了回 custom。
+        if settings.get("windowScaleMode") not in ("custom", "system"):
+            settings["windowScaleMode"] = "custom"
         if settings.get("compactMode") not in ("normal", "mini"):
             # 悬浮球已下线：旧配置里的 floating 退回迷你模式，其余非法值回完整模式。
             settings["compactMode"] = (
@@ -2133,6 +2145,19 @@ class ConfigManager(BackupMixin, NotifyMixin, ThumbsMixin, QObject):
     def openIconFolder(self) -> None:
         self._reveal(self.icon_dir)
 
+    @Slot(str)
+    def openLicense(self, name: str) -> None:
+        """鸣谢页的「查看许可证」：把本地文件交给系统默认程序打开。"""
+        filename = LICENSE_FILES.get(str(name or "").strip().lower())
+        if filename is None:
+            logger.warning("Unknown license name: %r", name)
+            return
+        path = LICENSE_DIR / filename
+        if not path.is_file():
+            logger.warning("License file is missing: %s", path)
+            return
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+
     @Slot(result="QVariantMap")
     def getRuntimeInfo(self) -> dict[str, Any]:
         """关于页要显示的运行环境信息（含可一键复制的诊断文本）。"""
@@ -2180,6 +2205,9 @@ class ConfigManager(BackupMixin, NotifyMixin, ThumbsMixin, QObject):
             "startupState": startup_state,
             "backend": "RinUI 0.5.0（pip 依赖，MIT）",
         }
+        # 关于页「系统版本」与「构建信息」：字段名是 QML 契约，见 build_info。
+        info["osVersion"] = build_info.windows_version_string()
+        info["buildInfo"] = build_info.build_info()
         info["diagnostics"] = (
             f"Rin Launcher {APP_VERSION} ({APP_CODENAME}, {channel})\n"
             f"Python {platform.python_version()}\n"

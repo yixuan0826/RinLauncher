@@ -12,6 +12,10 @@ Item {
 
     property var page
 
+    // reload() 回写控件状态时，赋值本身也会触发 Switch 的 toggled。
+    // 载入期间不把「程序赋值」当成用户改了配置。
+    property bool loading: false
+
     Flickable {
         id: flick
         anchors.fill: parent
@@ -31,11 +35,28 @@ Item {
                 iconKey: "ic_fluent_resize_20_regular"
 
                 FormRow {
+                    label: qsTr("跟随系统缩放")
+                    description: qsTr("启动台尺寸完全交给 Windows DPI，下面的自定义百分比失效")
+
+                    Switch {
+                        id: systemScaleSwitch
+                        onToggled: {
+                            if (pageRoot.loading || !pageRoot.page || pageRoot.page.syncing) return
+                            pageRoot.page.apply("windowScaleMode", checked ? "system" : "custom")
+                            scaleBox.value = checked
+                                ? 100
+                                : Math.round(Number((pageRoot.page.model || {}).windowScale || 1.0) * 100)
+                        }
+                    }
+                }
+
+                FormRow {
                     label: qsTr("启动台缩放")
                     description: qsTr("整块界面一起缩放，含格子、字号、窗口尺寸与圆角（80% – 140%）")
                     SpinBox {
                         id: scaleBox
                         Layout.preferredWidth: 160
+                        enabled: !systemScaleSwitch.checked
                         from: 80
                         to: 140
                         stepSize: 5
@@ -107,9 +128,16 @@ Item {
     // 配置回读：由 SettingsPage.reloadSettings() 统一调用。
     function reload() {
         var model = (pageRoot.page && pageRoot.page.model) || ({})
+        var mode = String(model.windowScaleMode || "custom")
+        pageRoot.loading = true
+        systemScaleSwitch.checked = (mode === "system")
         var scale = Number(model.windowScale || 1.0)
         if (!isFinite(scale)) scale = 1.0
-        scaleBox.value = Math.round(Math.max(0.8, Math.min(1.4, scale)) * 100)
+        // 「跟随系统」时滑块恒显示 100%：那时配置里的百分比本来就不参与计算。
+        scaleBox.value = systemScaleSwitch.checked
+            ? 100
+            : Math.round(Math.max(0.8, Math.min(1.4, scale)) * 100)
+        pageRoot.loading = false
         cornerCombo.currentIndex = model.windowCorner === "bottom-left" ? 1 : 0
         offsetXBox.value = Number(model.windowOffsetX || 0)
         offsetYBox.value = Number(model.windowOffsetY || 0)

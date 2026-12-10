@@ -6,7 +6,7 @@ import "../../components"
 
 // 关于页不依赖 SettingsStore（它没有 page 属性），只接标题与外框。
 SettingsPageFrame {
-    title: qsTr("关于与鸣谢")
+    title: qsTr("关于")
     AboutSettingsPage {
         anchors.fill: parent
     }

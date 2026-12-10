@@ -1,6 +1,7 @@
 AboutSection 1.0 AboutSection.qml
 AppIcon 1.0 AppIcon.qml
 ActionForm 1.0 ActionForm.qml
+BuildInfoSection 1.0 BuildInfoSection.qml
 CompactPanel 1.0 CompactPanel.qml
 CompactRow 1.0 CompactRow.qml
 CompactMiniBar 1.0 CompactMiniBar.qml

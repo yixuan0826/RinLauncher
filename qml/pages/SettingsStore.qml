@@ -43,8 +43,10 @@ QtObject {
           icon: "ic_fluent_save_20_regular" },
         { key: "storage", title: qsTr("存储"),
           icon: "ic_fluent_database_20_regular" },
-        { key: "about", title: qsTr("关于与鸣谢"),
-          icon: "ic_fluent_info_20_regular" }
+        { key: "about", title: qsTr("关于"),
+          icon: "ic_fluent_info_20_regular" },
+        { key: "acknowledgement", title: qsTr("鸣谢"),
+          icon: "ic_fluent_heart_20_regular" }
     ]
 
     readonly property string appVersion: ConfigManager
@@ -121,7 +123,8 @@ QtObject {
             "update": 4, "updateGroup": 4,
             "backup": 5, "backupGroup": 5,
             "storage": 6, "storageGroup": 6,
-            "about": 7, "aboutGroup": 7
+            "about": 7, "aboutGroup": 7,
+            "acknowledgement": 8, "acknowledgementGroup": 8
         }
         var index = map[String(name || "")]
         if (index !== undefined) {

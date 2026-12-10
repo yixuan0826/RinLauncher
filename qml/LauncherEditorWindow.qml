@@ -4,9 +4,9 @@ import RinUI
 import "pages"
 import "components"
 
-// 启动台编辑窗口。外壳和设置窗口统一成 RinUI 的 FluentWindow：标题栏、圆角、
-// 最大化行为、左侧导航栏都由组件库提供。内容只有一页，导航栏只有一项。
-FluentWindow {
+// 启动台编辑窗口。编辑内容只有一页，不需要左侧导航：外壳用 RinUI 的
+// FluentWindowBase，只保留标准标题栏、圆角与关闭拦截。
+FluentWindowBase {
     id: editorWindow
 
     objectName: "editorWindow"
@@ -16,31 +16,28 @@ FluentWindow {
     minimumWidth: 900
     minimumHeight: 580
     title: qsTr("启动台设置")
-    // TitleBar 自己的标题关掉：NavigationBar 会把「返回 + 图标 + 标题」
-    // 放进 TitleBar 的左侧区，两边都开就会看到两个标题。
-    titleEnabled: false
+    // 单页窗口没有导航栏，标题栏用完整窗口的高度，与设置窗口一致。
+    titleEnabled: true
+    titleBarHeight: Theme.currentTheme.appearance.windowTitleBarHeight
 
     property bool materialFallback: false
 
     readonly property string launcherPage: Qt.resolvedUrl("pages/LauncherSettingsPage.qml")
-
-    navigationItems: [
-        { title: qsTr("启动台"), icon: "ic_fluent_apps_20_regular", page: launcherPage }
-    ]
 
     // 小窗右键「编辑」由 main.py 写入 {row, index}；窗口可能刚创建，也可能
     // 已经开着，所以放在属性变化里处理，不依赖信号连接时序。
     property var pendingEdit: null
 
     onPendingEditChanged: editorWindow.dispatchPendingEdit()
+    // 窗口重新显示时可能刚点了另一格，补一次转交。
+    onVisibleChanged: Qt.callLater(editorWindow.dispatchPendingEdit)
 
     function dispatchPendingEdit() {
         if (!pendingEdit) {
             return
         }
-        var item = navigationView.currentItem
-        if (item && item.pendingEdit !== undefined) {
-            item.pendingEdit = pendingEdit
+        if (editorPage && editorPage.pendingEdit !== undefined) {
+            editorPage.pendingEdit = pendingEdit
             pendingEdit = null
         }
     }
@@ -70,8 +67,12 @@ FluentWindow {
     Component.onCompleted: {
         applyAccentColor()
         applyThemeSetting()
-        // 首屏由 NavigationView 异步加载，等它落位后再把待编辑的格子交过去。
         Qt.callLater(editorWindow.dispatchPendingEdit)
+    }
+
+    LauncherSettingsPage {
+        id: editorPage
+        anchors.fill: parent
     }
 
     onClosing: function (close) {
@@ -86,11 +87,6 @@ FluentWindow {
         function onAccentColorChanged() { editorWindow.applyAccentColor() }
         function onConfigChanged() { editorWindow.applyAccentColor() }
         function onSettingsChanged() { editorWindow.applyThemeSetting() }
-    }
-
-    property Connections pageWatcher: Connections {
-        target: editorWindow.navigationView
-        function onPageChanged() { Qt.callLater(editorWindow.dispatchPendingEdit) }
     }
 
     Rectangle {

@@ -29,6 +29,9 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "tileSize": "medium",
     # 启动台界面缩放：0.8~1.4，作用在格子边长与字号上，不改窗口尺寸。
     "windowScale": 1.0,
+    # 缩放来源：custom = 用上面那个 windowScale；system = 固定 1.0，只跟随
+    # Windows DPI（QML 侧按这个键选缩放来源）。
+    "windowScaleMode": "custom",
     "autoBackupEnabled": True,
     "autoBackupIntervalDays": 7,
     "autoBackupKeep": 8,

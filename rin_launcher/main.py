@@ -236,6 +236,8 @@ class Launcher:
         # 当前已经连过信号的那块主屏：同一个屏不重复断连，否则 PySide 会
         # 刷“Failed to disconnect”警告（它只是 warning，try/except 抦不住）。
         self._attached_screen = None
+        # 小窗 region 已接过的屏幕：Win10 靠它把 DPI 变化接到重算上。
+        self._dpi_screen = None
         self.tray = TrayIcon(ICON_FILE)
         self.hotkey = GlobalHotkey()
         # 系统控制（音量 / Wi-Fi / 移动热点），小窗底部那排卡片用。
@@ -496,13 +498,21 @@ class Launcher:
             root.screenChanged.connect(self._update_compact_region)
         except (AttributeError, TypeError):
             logger.debug("screenChanged is unavailable", exc_info=True)
+        # 形态 / 圆角变化不一定改窗口尺寸，QML 侧专门发了 regionRadiusChanged；
+        # 界面还没提供这个信号时静默跳过。
+        region_signal = getattr(root, "regionRadiusChanged", None)
+        if region_signal is not None:
+            try:
+                region_signal.connect(self._update_compact_region)
+            except (AttributeError, TypeError):
+                logger.debug("regionRadiusChanged is not connectable", exc_info=True)
         # 先把主屏几何灌进去，再让 QML 自己贴边（height 绑定会触发重算）。
         self._wire_screen()
         self.sync_primary_screen()
         return True
 
     def _update_compact_region(self, *_args) -> None:
-        """Win10：按当前尺寸 / DPR 把小窗裁成与 QML 卡片一致的圆角。"""
+        """Win10：按当前尺寸 / DPR / 圆角把小窗裁成与 QML 卡片一致的圆角。"""
         if self.compact is None or self.compact.root_window is None:
             return
         if is_win11():
@@ -512,17 +522,49 @@ class Launcher:
             radius = int(root.property("surfaceRadius") or 8)
         except (TypeError, ValueError):
             radius = 8
-        if effects.apply_round_window_region(root, radius):
-            return
-        # region 失败：窗口会留下方形 Acrylic 边框。关掉材质走不透明回退，
-        # 卡片自身的 alpha 下限会把内容衬稳。
-        logger.warning("SetWindowRgn failed; falling back to an opaque compact window")
+        # 同一块屏上改缩放时只有 devicePixelRatioChanged 会响，漏接就会按旧
+        # DPR 算出偏小的圆角。换屏后要换连接。
+        self._attach_region_screen(root)
+        ratio = float(root.devicePixelRatio()) if hasattr(
+            root, "devicePixelRatio") else 1.0
+        geometry = effects.region_geometry(
+            float(root.width()), float(root.height()), radius, ratio)
         try:
             dark = bool(self.compact.theme_manager.is_dark_theme())
         except Exception:
             dark = False
+        region_ok = effects.apply_round_window_region(root, radius)
+        if not region_ok:
+            logger.warning("SetWindowRgn failed; compact window goes opaque")
+        # Win10 的 Acrylic 由 DWM 单独合成，**不遵守窗口 region**：region 裁掉的
+        # 只是内容层，材质层仍然是矩形，四角照样露出直角色块 —— 这就是「Win10
+        # 上方角」的根因。圆角优先，无论 region 成败都把材质降级成不透明，让
+        # QML 卡片自己的 radius 成为唯一的圆角来源。Win11 走 DWM 圆角，不进这里。
         effects.apply_backdrop(root, BackdropEffect.None_.value, dark)
         root.setProperty("backdropActive", False)
+        logger.debug("Compact region applied (opaque): %s ok=%s", geometry, region_ok)
+
+    def _attach_region_screen(self, root: QObject) -> None:
+        """把当前屏幕的 DPI 变化接到 region 重算上（只连一次，换屏时换连接）。"""
+        try:
+            screen = root.screen() if hasattr(root, "screen") else None
+        except (AttributeError, TypeError):
+            screen = None
+        if screen is self._dpi_screen:
+            return
+        previous = self._dpi_screen
+        self._dpi_screen = screen
+        if previous is not None:
+            try:
+                previous.devicePixelRatioChanged.disconnect(self._update_compact_region)
+            except (RuntimeError, TypeError):
+                logger.debug("Cannot detach DPI handler", exc_info=True)
+        if screen is None:
+            return
+        try:
+            screen.devicePixelRatioChanged.connect(self._update_compact_region)
+        except (AttributeError, TypeError):
+            logger.debug("devicePixelRatioChanged is unavailable", exc_info=True)
 
     def _wire_compact_menu(self, root: QObject) -> None:
         """给小窗里的独立菜单窗口补圆角。

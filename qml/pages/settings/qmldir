@@ -6,6 +6,7 @@ UpdateSettingsPage 1.0 UpdateSettingsPage.qml
 BackupSettingsPage 1.0 BackupSettingsPage.qml
 StorageSettingsPage 1.0 StorageSettingsPage.qml
 AboutSettingsPage 1.0 AboutSettingsPage.qml
+AcknowledgementSettingsPage 1.0 AcknowledgementSettingsPage.qml
 
 # NavigationView 的页面：外框给标题，里面接上面那些分类页。
 GeneralPage 1.0 GeneralPage.qml
@@ -16,3 +17,4 @@ UpdatePage 1.0 UpdatePage.qml
 BackupPage 1.0 BackupPage.qml
 StoragePage 1.0 StoragePage.qml
 AboutPage 1.0 AboutPage.qml
+AcknowledgementPage 1.0 AcknowledgementPage.qml

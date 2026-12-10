@@ -43,8 +43,10 @@ FluentWindow {
           page: Qt.resolvedUrl("pages/settings/BackupPage.qml") },
         { title: qsTr("存储"), icon: "ic_fluent_database_20_regular",
           page: Qt.resolvedUrl("pages/settings/StoragePage.qml") },
-        { title: qsTr("关于与鸣谢"), icon: "ic_fluent_info_20_regular",
-          page: Qt.resolvedUrl("pages/settings/AboutPage.qml") }
+        { title: qsTr("关于"), icon: "ic_fluent_info_20_regular",
+          page: Qt.resolvedUrl("pages/settings/AboutPage.qml") },
+        { title: qsTr("鸣谢"), icon: "ic_fluent_heart_20_regular",
+          page: Qt.resolvedUrl("pages/settings/AcknowledgementPage.qml") }
     ]
 
     navigationItems: pages
