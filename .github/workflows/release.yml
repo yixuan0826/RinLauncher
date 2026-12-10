@@ -50,7 +50,7 @@ jobs:
         run: python scripts/lint_qml.py
 
       - name: Build (Nuitka standalone + UPX)
-        run: python scripts/build_nuitka.py --upx-all-all
+        run: python scripts/build_nuitka.py --upx-all
 
       # 冻结包冒烟：源码测试绿不代表 exe 能起来。恢复窗口只加载一个 QML，
       # 7 秒足够确认进程没在启动阶段崩掉。

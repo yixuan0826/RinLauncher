@@ -10,7 +10,7 @@ Windows 10/11 启动台：常驻右下角的小窗、托盘、全局热键、启
 
 - Python 3.15（`requires-python = ">=3.15"`）；PySide6 >= 6.6,< 6.14（当前验证 6.12.1）
 - QML + RinUI 0.5.0（`rinui==0.5.0`，补丁记录见 `docs/rinui-local-patches.md`）
-- Nuitka standalone 打包，UPX 压主 exe + Qt DLL（CI 用 `--upx-all`）；GitHub Actions：`main` 跑 CI，`v*` tag 跑 Release
+- Nuitka standalone 打包，UPX 只压主 exe（见硬约束 4）；GitHub Actions：`main` 跑 CI，`v*` tag 跑 Release
 
 ## 2. 不可违反的硬约束
 
@@ -27,11 +27,13 @@ Windows 10/11 启动台：常驻右下角的小窗、托盘、全局热键、启
 3. **版本号单一来源**：只改 `rin_launcher/__init__.py` 的 `__version__`。
    构建时 Windows 文件版本由 `scripts/build_nuitka.py` 把 `1.2.10-pre` 转成
    `1.2.10.0`；Release 版本从 git tag 取。不要在别处再写死版本号。
-4. **Nuitka + UPX 策略**：主 exe 用 `upx --best`；Qt DLL 与插件 DLL 由
-   `--upx-all` 覆盖，CI 发布构建启用它，本地默认只压主 exe。2026-12-09 本机
-   A/B 交替实测（8 样本取中位数）：全压后 payload 143.8 → 102.2 MB，冷启动
-   1552 → 932 ms，两者同时变好。**绝对不要压 `.pyd` 扩展模块** —— 1.2.9 时期
-   之所以测出「冷启动翻倍（1133 → 2200 ms）」，就是连 `.pyd` 一起压了。
+4. **Nuitka + UPX 策略**：发布构建只对主 exe 执行 `upx --best`。
+   `--upx-all` 能把 Qt DLL / 插件也压掉（本机实测 payload 143.8 → 102.2 MB、
+   冷启动 1552 → 932 ms），但它必须加 `--force`，而 Qt 6.12 的每个 DLL 都带
+   Control Flow Guard，强制压缩会**改写 load config 并丢掉 CFG 标记** ——
+   那是实打实的漏洞利用缓解退化，换体积和启动速度不划算。**发布构建不要启用
+   `--upx-all`**，它只留作本地体积实验。也**绝对不要压 `.pyd`**：1.2.9 时期
+   测出「冷启动翻倍（1133 → 2200 ms）」就是连 `.pyd` 一起压了。
 5. **zip 体积门禁 100 MiB**（CI 用 PowerShell 的 1 MB = 1,048,576 B）。
    1.2.10 起内置 MiSans 两个字重（Medium 380 / Bold 630，共 12.6 MB），门禁保持 100 MiB；新增依赖前先估算。
 6. **不要随手改更新载荷结构 / `appmodset.conf` 语义 / 单实例协议**。
