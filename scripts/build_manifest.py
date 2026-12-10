@@ -129,6 +129,9 @@ def collect_build(root: Path, version: str = "") -> dict[str, str]:
     return {
         "version": resolved,
         "fileVersion": numeric_version(resolved),
+        # 源码模式不会生成 manifest，dev 由运行期 build_info.py 推导；
+        # 这里只区分「CI 发布」与「用户本地打包」。
+        "buildType": "ci" if os.environ.get("GITHUB_ACTIONS", "").lower() == "true" else "local",
         "branch": os.environ.get("GITHUB_REF_NAME", "").strip()
         or _git("rev-parse", "--abbrev-ref", "HEAD"),
         "commit": sha[:7] if sha else _git("rev-parse", "--short=7", "HEAD"),
