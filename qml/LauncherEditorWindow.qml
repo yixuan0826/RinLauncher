@@ -2,17 +2,48 @@ import QtQuick 2.15
 import RinUI
 
 import "pages"
+import "components"
 
-// 启动台编辑窗口：只放启动台编辑页，不再和设置共用导航壳。
-FluentWindowBase {
+// 启动台编辑窗口。外壳和设置窗口统一成 RinUI 的 FluentWindow：标题栏、圆角、
+// 最大化行为、左侧导航栏都由组件库提供。内容只有一页，导航栏只有一项。
+FluentWindow {
     id: editorWindow
+
+    objectName: "editorWindow"
 
     width: 1040
     height: 740
     minimumWidth: 900
     minimumHeight: 580
     title: qsTr("启动台设置")
-    titleEnabled: true
+    // TitleBar 自己的标题关掉：NavigationBar 会把「返回 + 图标 + 标题」
+    // 放进 TitleBar 的左侧区，两边都开就会看到两个标题。
+    titleEnabled: false
+
+    property bool materialFallback: false
+
+    readonly property string launcherPage: Qt.resolvedUrl("pages/LauncherSettingsPage.qml")
+
+    navigationItems: [
+        { title: qsTr("启动台"), icon: "ic_fluent_apps_20_regular", page: launcherPage }
+    ]
+
+    // 小窗右键「编辑」由 main.py 写入 {row, index}；窗口可能刚创建，也可能
+    // 已经开着，所以放在属性变化里处理，不依赖信号连接时序。
+    property var pendingEdit: null
+
+    onPendingEditChanged: editorWindow.dispatchPendingEdit()
+
+    function dispatchPendingEdit() {
+        if (!pendingEdit) {
+            return
+        }
+        var item = navigationView.currentItem
+        if (item && item.pendingEdit !== undefined) {
+            item.pendingEdit = pendingEdit
+            pendingEdit = null
+        }
+    }
 
     // 强调色是全局设置，但 Theme/Utils 是每个 QML 引擎各自的单例：
     // 本窗口创建时应用一次，之后跟着 ConfigManager 的信号走。
@@ -36,7 +67,31 @@ FluentWindowBase {
                       : Theme.mode.Auto)
     }
 
-    property bool materialFallback: false
+    Component.onCompleted: {
+        applyAccentColor()
+        applyThemeSetting()
+        // 首屏由 NavigationView 异步加载，等它落位后再把待编辑的格子交过去。
+        Qt.callLater(editorWindow.dispatchPendingEdit)
+    }
+
+    onClosing: function (close) {
+        close.accepted = false
+        editorWindow.closeRequested()
+    }
+
+    signal closeRequested()
+
+    property Connections accentWatcher: Connections {
+        target: ConfigManager
+        function onAccentColorChanged() { editorWindow.applyAccentColor() }
+        function onConfigChanged() { editorWindow.applyAccentColor() }
+        function onSettingsChanged() { editorWindow.applyThemeSetting() }
+    }
+
+    property Connections pageWatcher: Connections {
+        target: editorWindow.navigationView
+        function onPageChanged() { Qt.callLater(editorWindow.dispatchPendingEdit) }
+    }
 
     Rectangle {
         objectName: "materialFallback"
@@ -46,44 +101,5 @@ FluentWindowBase {
         radius: Theme.currentTheme.appearance.windowRadius
         color: Theme.currentTheme.colors.backgroundColor
         visible: editorWindow.materialFallback
-    }
-
-    Component.onCompleted: {
-        applyAccentColor()
-        applyThemeSetting()
-    }
-
-    // FluentWindowBase 的默认属性是 content（只收 Item），Connections 不能直接
-    // 当子对象写；挂到属性上，信号一样能收到。
-    property Connections accentWatcher: Connections {
-        target: ConfigManager
-        function onAccentColorChanged() { applyAccentColor() }
-        function onConfigChanged() { applyAccentColor() }
-        function onSettingsChanged() { applyThemeSetting() }
-    }
-
-    signal closeRequested()
-
-    onClosing: function (close) {
-        close.accepted = false
-        editorWindow.closeRequested()
-    }
-
-    // 小窗右键「编辑」由 main.py 写入 {row, index}；窗口可能刚创建，也可能
-    // 已经开着，所以放在属性变化里处理，不依赖信号连接时序。
-    property var pendingEdit: null
-
-    onPendingEditChanged: {
-        var target = pendingEdit
-        if (!target || target.row === undefined || target.index === undefined) {
-            return
-        }
-        pendingEdit = null
-        launcherSettingsPage.openSlotEditor(Number(target.row), Number(target.index))
-    }
-
-    LauncherSettingsPage {
-        id: launcherSettingsPage
-        anchors.fill: parent
     }
 }

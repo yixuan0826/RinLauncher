@@ -4,7 +4,7 @@
 > 自启动等功能会接触系统，请自行评估风险后使用。
 
 基于 **RinUI（PySide6 + QML）** 的 Windows 桌面启动台：常驻右下角的小窗负责「点一下
-即可」，启动台编辑与设置各自独立成窗。当前版本 **1.2.9-pre**（开发代号 **Remielle**），
+即可」，启动台编辑与设置各自独立成窗。当前版本 **1.2.10-pre**（开发代号 **Remielle**），
 是 1.3.0 的 Nuitka 预发布验证版（Python 3.15 / RinUI 0.5.0 / PySide6 6.12），完整变更见
 [更新日志](CHANGELOG.md)，历史发行见
 [Releases](https://github.com/yixuan0826/RinLauncher/releases)。
@@ -87,7 +87,7 @@ python scripts/build_nuitka.py --zig --upx  # 本机没有 MSVC 时用 Nuitka �
 CI 生成 `RinLauncher.zip`。构建脚本会裁掉 WebEngine、3D、Charts、OpenGL 等
 未使用 Qt 模块；发布前可用 `scripts/bench_frozen.py` 测冻结包冷启动。
 
-1.2.9-pre 只发布便携 zip，不提供安装器；未签名产物的 SmartScreen 提示属预期。
+1.2.10-pre 只发布便携 zip，不提供安装器；未签名产物的 SmartScreen 提示属预期。
 首次运行时 Windows 会显示「已保护你的电脑」：点「更多信息」→「仍要运行」即可。
 发布页同时给出 `RinLauncher.zip` 的 SHA-256，可自行核对下载内容；
 不放心二进制时，也可以克隆仓库按源码运行（见下方「快速开始」）。

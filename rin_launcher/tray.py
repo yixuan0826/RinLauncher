@@ -1,9 +1,11 @@
 """System tray icon.
 
-Qt has no QML tray element, so the tray lives in Python: a ``QSystemTrayIcon``
-with a ``QMenu``.  Menu actions are re-emitted as Qt signals that the QML layer
-listens to, and ``activated`` is forwarded so a left double click can toggle the
-launcher window.
+Qt 没有 QML 托盘元素，所以托盘常驻 Python：一个 ``QSystemTrayIcon``。
+
+右键菜单**不用**原生的 ``QMenu``：它在 Windows 上是方角系统窗口，QSS 的
+圆角只会露出方形底色，和启动台右键菜单那套自绘浮层对不上。这里只把右键
+事件和鼠标位置抛出去，交给 QML 用同一个 ``CompactMenuWindow`` 渲染。
+左键单击 / 双击仍然转发成「切换小窗」。
 """
 
 from __future__ import annotations
@@ -12,8 +14,8 @@ import logging
 from pathlib import Path
 
 from PySide6.QtCore import QObject, Signal
-from PySide6.QtGui import QAction, QIcon
-from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
+from PySide6.QtGui import QCursor, QIcon
+from PySide6.QtWidgets import QSystemTrayIcon
 
 logger = logging.getLogger(__name__)
 
@@ -21,13 +23,9 @@ logger = logging.getLogger(__name__)
 class TrayIcon(QObject):
     """Wraps QSystemTrayIcon and exposes its menu as signals."""
 
-    showLauncherRequested = Signal()
-    hideLauncherRequested = Signal()
     toggleLauncherRequested = Signal()
-    openPageRequested = Signal(str)
-    openConfigFolderRequested = Signal()
-    reloadConfigRequested = Signal()
-    quitRequested = Signal()
+    # 右键：全局坐标，交给 QML 弹菜单。
+    contextMenuRequested = Signal(int, int)
 
     def __init__(self, icon_path: Path, parent: QObject | None = None):
         super().__init__(parent)
@@ -55,7 +53,7 @@ class TrayIcon(QObject):
 
         self._tray = QSystemTrayIcon(icon, self)
         self._tray.setToolTip(title)
-        self._tray.setContextMenu(self._build_menu(title))
+        # 不挂 contextMenu：挂了之后右键只弹原生菜单，收不到 activated(Context)。
         self._tray.activated.connect(self._on_activated)
         self._tray.show()
         logger.info("Tray icon ready")
@@ -71,84 +69,9 @@ class TrayIcon(QObject):
         if self._tray is not None:
             self._tray.showMessage(title, text, QSystemTrayIcon.Information, 3000)
 
-    @staticmethod
-    def _menu_style() -> str:
-        """给原生 QMenu 套一层接近 Fluent 的间距与配色。
-
-        QSystemTrayIcon 的菜单是 Qt 自绘的，QSS 能生效；系统托盘弹层本身
-        仍是原生窗口，所以不强行做透明圆角（那会出现方形底色）。
-        """
-        palette = QApplication.palette()
-        dark = palette.window().color().lightness() < 128
-        background = "#2b2b2b" if dark else "#f9f9f9"
-        text = "#f3f3f3" if dark else "#1a1a1a"
-        hover = "#3a3a3a" if dark else "#eaeaea"
-        border = "#4a4a4a" if dark else "#e0e0e0"
-        disabled = "#8a8a8a" if dark else "#9a9a9a"
-        return (
-            "QMenu {"
-            f" background-color: {background}; color: {text};"
-            f" border: 1px solid {border}; border-radius: 8px; padding: 6px;"
-            " }"
-            "QMenu::item {"
-            " padding: 7px 28px 7px 12px; border-radius: 4px; min-width: 180px;"
-            " }"
-            f"QMenu::item:selected {{ background-color: {hover}; color: {text}; }}"
-            f"QMenu::item:disabled {{ color: {disabled}; }}"
-            f"QMenu::separator {{ height: 1px; background: {border}; margin: 5px 8px; }}"
-        )
-
-    def _build_menu(self, title: str) -> QMenu:
-        menu = QMenu()
-        menu.setStyleSheet(self._menu_style())
-
-        show = QAction(f"显示 {title}", menu)
-        show.triggered.connect(self.showLauncherRequested.emit)
-        menu.addAction(show)
-
-        hide = QAction("隐藏", menu)
-        hide.triggered.connect(self.hideLauncherRequested.emit)
-        menu.addAction(hide)
-
-        menu.addSeparator()
-
-        launcher = QAction("启动台编辑", menu)
-        launcher.triggered.connect(lambda: self.openPageRequested.emit("launcher"))
-        menu.addAction(launcher)
-
-        settings = QAction("设置", menu)
-        settings.triggered.connect(lambda: self.openPageRequested.emit("settings"))
-        menu.addAction(settings)
-
-        about = QAction("关于", menu)
-        about.triggered.connect(lambda: self.openPageRequested.emit("about"))
-        menu.addAction(about)
-
-        menu.addSeparator()
-
-        # 恢复模式是独立进程：交给 main.py 重启过去，托盘本身不参与恢复 UI。
-        recovery = QAction("恢复模式", menu)
-        recovery.triggered.connect(lambda: self.openPageRequested.emit("recovery"))
-        menu.addAction(recovery)
-
-        menu.addSeparator()
-
-        open_folder = QAction("打开配置目录", menu)
-        open_folder.triggered.connect(self.openConfigFolderRequested.emit)
-        menu.addAction(open_folder)
-
-        reload_config = QAction("重新加载配置", menu)
-        reload_config.triggered.connect(self.reloadConfigRequested.emit)
-        menu.addAction(reload_config)
-
-        menu.addSeparator()
-
-        quit_action = QAction("退出", menu)
-        quit_action.triggered.connect(self.quitRequested.emit)
-        menu.addAction(quit_action)
-
-        return menu
-
     def _on_activated(self, reason) -> None:
         if reason in (QSystemTrayIcon.Trigger, QSystemTrayIcon.DoubleClick):
             self.toggleLauncherRequested.emit()
+        elif reason == QSystemTrayIcon.Context:
+            pos = QCursor.pos()
+            self.contextMenuRequested.emit(pos.x(), pos.y())

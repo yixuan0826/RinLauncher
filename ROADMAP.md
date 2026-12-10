@@ -6,6 +6,18 @@
 > 但 1.2.8 又补了一轮功能与修复，稳定版收口顺延。
 > 发布形态与 1.3.0 的退出标准见本文末「发布级」。
 
+## 已完成（2026-12-09，1.2.10-pre）
+
+- [x] 设置与启动台编辑窗口改用 RinUI `FluentWindow` + `NavigationView`：标题栏、
+      圆角、最大化行为、左侧导航栏全部交给组件库，手写的仿 WinUI 3 侧栏
+      （展开 280 / 折叠 48、汉堡按钮、强调条）删除
+- [x] 分类页拆成 `navigationItems` 的独立页面，共用状态收进 `SettingsStore`
+      单例；分类页里的 `page.xxx` 调用点保持不变
+- [x] 字体改成 MiSans Medium(380) / Bold(630) 两档：正文请求 400 落到 Medium、
+      标题请求 600 落到 Bold，消除 330/450 混用导致的两套粗细
+- [x] 托盘右键菜单改用 QML 浮层，与启动台右键菜单共用 `CompactMenuWindow`
+- [x] 清理改造后无发送者的托盘信号与 `handle_tray_page`
+
 ## 已完成（2026-12-07，1.2.9-pre）
 
 - [x] 运行时升到 Python 3.15.2：`requires-python` 改 `>=3.15`，两个 workflow 的

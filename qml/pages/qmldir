@@ -1,2 +1,2 @@
 LauncherSettingsPage 1.0 LauncherSettingsPage.qml
-SettingsPage 1.0 SettingsPage.qml
+singleton SettingsStore 1.0 SettingsStore.qml

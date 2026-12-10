@@ -1,7 +1,18 @@
 GeneralSettingsPage 1.0 GeneralSettingsPage.qml
 PersonalizationSettingsPage 1.0 PersonalizationSettingsPage.qml
+WindowSettingsPage 1.0 WindowSettingsPage.qml
 NotificationSettingsPage 1.0 NotificationSettingsPage.qml
 UpdateSettingsPage 1.0 UpdateSettingsPage.qml
 BackupSettingsPage 1.0 BackupSettingsPage.qml
 StorageSettingsPage 1.0 StorageSettingsPage.qml
 AboutSettingsPage 1.0 AboutSettingsPage.qml
+
+# NavigationView 的页面：外框给标题，里面接上面那些分类页。
+GeneralPage 1.0 GeneralPage.qml
+PersonalizationPage 1.0 PersonalizationPage.qml
+WindowPage 1.0 WindowPage.qml
+NotificationPage 1.0 NotificationPage.qml
+UpdatePage 1.0 UpdatePage.qml
+BackupPage 1.0 BackupPage.qml
+StoragePage 1.0 StoragePage.qml
+AboutPage 1.0 AboutPage.qml

@@ -3,6 +3,41 @@
 本文件记录 Rin Launcher 的用户可见变更。更早版本见
 [Releases](https://github.com/yixuan0826/RinLauncher/releases)。
 
+## 1.2.10-pre（Remielle / 1.3.0 预发布）— 2026-12-09
+
+> **预发布**：设置与启动台编辑窗口改用 RinUI 的 FluentWindow 标准外壳，
+> 界面字体换成 MiSans Medium / Bold 两档，托盘右键菜单与启动台右键菜单统一。
+> 资产仍为 `RinLauncher.zip`，不提供安装器、未签名。
+
+### 变更
+
+- **设置与启动台编辑窗口改用 RinUI 标准外壳**：两个窗口从 `FluentWindowBase`
+  换成组件库的 `FluentWindow` + `NavigationView`，标题栏、圆角、最大化行为、
+  左侧导航栏全部由 RinUI 提供。设置页原本手写的仿 WinUI 3 导航条（展开 280 /
+  折叠 48、汉堡按钮、左侧强调条）删除，8 个分类各自成为 `navigationItems` 的
+  独立页面；它们共用的状态（配置快照、待写队列、更新器代理）收进
+  `SettingsStore` 单例，分类页里的 `page.xxx` 写法保持不变。
+- **界面字体换成 Medium + Bold 两档**：上一版用 Regular(330) / Demibold(450) /
+  Bold(630)，正文偏细，而且 RinUI 的 `Text` 对正文请求 `Font.Normal`(400)、对
+  标题请求 `Font.DemiBold`(600)，落到 330 与 450 之后同一页会出现两套粗细。
+  本版只打包 Medium(380) 与 Bold(630)：请求 400 落到 Medium、请求 600 落到
+  Bold，两个档位稳定对上。启动台、右键菜单、确认弹窗里写死的
+  `font.weight: 450` 一并改成 630。
+- **托盘右键菜单改用 QML 浮层**：原来是 Python 的 `QMenu` + QSS，在 Windows 上
+  是方角系统窗口，圆角只会露出方形底色。现在托盘只把右键事件与鼠标坐标抛给
+  QML，用和小窗右键菜单同一个 `CompactMenuWindow` 渲染，间距、圆角、悬停色、
+  危险项配色都对齐。
+
+### 已知事项
+
+- MiSans 的 `usWeightClass` 用非标准刻度：Thin 150、ExtraLight 200、Light 250、
+  **Normal 305**、Regular 330、Medium 380、Demibold 450、Semibold 520、
+  Bold 630、Heavy 700。注意 `Normal` 比 `Regular` 还细，想要更饱满的正文不能
+  用它，这也是本版选 Medium 的原因。
+- 启动台编辑窗口只有一个页面，导航栏因此只有一项；保留侧栏是为了和设置窗口
+  共用同一套 Fluent 外壳。
+- Win10 22H2 仍未在本轮复测。
+
 ## 1.2.9-pre（Remielle / 1.3.0 预发布）— 2026-12-07
 
 > **预发布**：运行时升到 Python 3.15.2，界面字体换成 MiSans 常规字重，

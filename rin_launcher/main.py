@@ -61,7 +61,7 @@ ICON_FILE = PROJECT_ROOT / "assets" / "icon.ico"
 
 # RinUI 导入期就要把 HiDPI 配好，必须早于任何 QApplication 的创建。
 import RinUI  # noqa: F401
-from PySide6.QtCore import QObject, QStandardPaths, QTimer
+from PySide6.QtCore import Q_ARG, QMetaObject, QObject, QStandardPaths, QTimer
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QApplication
 from RinUI import RinUIWindow
@@ -163,8 +163,7 @@ def _log_runtime_info() -> None:
 
 
 BUNDLED_FONT_FILES = (
-    "MiSans-Regular.otf",
-    "MiSans-Demibold.otf",
+    "MiSans-Medium.otf",
     "MiSans-Bold.otf",
 )
 
@@ -207,12 +206,14 @@ def _install_bundled_font() -> None:
         QFont.insertSubstitution(alias, family)
     app_font = QApplication.font()
     app_font.setFamily(family)
-    # MiSans 的 OS/2 usWeightClass 是 330 / 450 / 630，不是标准的 400 / 600 / 700。
-    # 默认请求 400 时 Qt 会把它判给 Demibold，整片正文都会变粗；压到 330 才拿回
-    # Regular。QML 里没写 weight 的 Text 继承的就是这个值。
-    app_font.setWeight(QFont.Weight(330))
+    # MiSans 的 OS/2 usWeightClass 用非标准刻度：Normal 305、Regular 330、
+    # Medium 380、Demibold 450、Bold 630。只打包 Medium 与 Bold 两个文件：
+    # RinUI 的 Text 对正文请求 Font.Normal(400)、对标题请求 Font.DemiBold(600)，
+    # 这两个请求分别落到 380 与 630，正好就是正文与强调两档，不再有 330/450
+    # 混用导致同一页出现两套粗细的问题。
+    app_font.setWeight(QFont.Weight(380))
     QApplication.setFont(app_font)
-    logger.info("内置字体已加载：%s（%d 个字重文件，正文 weight=330）", family, loaded)
+    logger.info("内置字体已加载：%s（%d 个字重文件，正文 weight=380）", family, loaded)
 
 
 class Launcher:
@@ -433,12 +434,7 @@ class Launcher:
             return
         self._tray_wired = True
         self.tray.toggleLauncherRequested.connect(self.toggle_compact)
-        self.tray.showLauncherRequested.connect(self.show_compact)
-        self.tray.hideLauncherRequested.connect(self.hide_compact)
-        self.tray.openPageRequested.connect(self.handle_tray_page)
-        self.tray.openConfigFolderRequested.connect(self.config_manager.openConfigFolder)
-        self.tray.reloadConfigRequested.connect(self.config_manager.reloadConfig)
-        self.tray.quitRequested.connect(self.quit)
+        self.tray.contextMenuRequested.connect(self.show_tray_menu)
 
     # ------------------------------------------------------------------
     # Window creation
@@ -835,6 +831,10 @@ class Launcher:
             self.show_editor()
         elif page == "compact":
             self.show_compact()
+        elif page == "hide":
+            self.hide_compact()
+        elif page == "quit":
+            self.quit()
         elif page == "recovery":
             self.enter_recovery_mode()
         elif page == "about":
@@ -843,6 +843,19 @@ class Launcher:
             self.show_oobe()
         else:
             self.show_settings()
+
+    def show_tray_menu(self, x: int, y: int) -> None:
+        """托盘右键：交给小窗引擎渲染，和启动台右键菜单共用同一个浮层。
+
+        原生 QMenu 在 Windows 上是方角系统窗口，做不出启动台那套圆角与
+        间距，所以菜单项与样式全部由 QML 的 ``CompactMenuWindow`` 负责。
+        """
+        if self.compact is None or self.compact.root_window is None:
+            logger.warning("托盘菜单需要小窗引擎，但小窗尚未创建")
+            return
+        QMetaObject.invokeMethod(
+            self.compact.root_window, "showTrayMenu",
+            Q_ARG(int, int(x)), Q_ARG(int, int(y)))
 
     def enter_recovery_mode(self) -> None:
         """重启到独立的恢复进程。
@@ -854,10 +867,6 @@ class Launcher:
             self.show_recovery()
             return
         self.config_manager.restartWithMode("recovery")
-
-    def handle_tray_page(self, page: str) -> None:
-        """托盘菜单：启动台设置 → 编辑窗口，设置 / 关于 → 设置窗口。"""
-        self.show_page(page)
 
     def _close_window(self, window: RinUIWindow) -> None:
         """编辑 / 设置窗口的关闭按钮只收起自己 —— 小窗还在，程序不退出。"""

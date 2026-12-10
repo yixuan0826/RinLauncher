@@ -34,6 +34,20 @@ Item {
     property string searchQuery: ""
     readonly property bool searching: searchQuery.trim().length > 0
     property var searchResults: []
+
+    // 由编辑窗口交过来：小窗右键「编辑」要打开的格子。窗口可能在页面加载前
+    // 就收到请求，所以按属性变化处理，不依赖信号连接时序。
+    property var pendingEdit: null
+
+    onPendingEditChanged: {
+        if (!pendingEdit) {
+            return
+        }
+        var target = pendingEdit
+        pendingEdit = null
+        openSlotEditor(Number(target.row), Number(target.index))
+    }
+
     // 「磁盘」下拉：文件夹用上面的浏览按钮，盘根可以直接在这里选。
     property var storageDrives: []
     readonly property var storageDriveLabels: [qsTr("选择一块磁盘…")].concat(

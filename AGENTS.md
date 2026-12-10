@@ -1,6 +1,6 @@
 # AGENTS.md — Rin Launcher 接手指南
 
-> 面向下一位接手的 AI / 工程师。最后更新：2026-12-07，基线 `v1.2.9-pre`（commit 见 `git log`）。
+> 面向下一位接手的 AI / 工程师。最后更新：2026-12-09，基线 `v1.2.10-pre`（commit 见 `git log`）。
 > 发布形态已定案：只有便携 zip，无安装器、无签名（见第 2 节）。
 > 先读完本文件再动代码。规则优先级：用户当场指令 > 本文件 > 个人偏好。
 > 不确定就查代码 / 官方文档，不要凭记忆断言。
@@ -29,12 +29,12 @@ Rin Launcher 是 Windows 10/11 的启动台：常驻右下角的小窗、托盘�
    信任根是 GitHub 账号本身：更新器的 digest 取自 Release API，镜像只换下载
    URL，所以镜像污染拦得住、仓库被攻破拦不住 —— 不要把它说成「验证发布者」。
 3. **版本号单一来源**：只改 `rin_launcher/__init__.py` 的 `__version__`。
-   构建时 Windows 文件版本由 `scripts/build_nuitka.py` 把 `1.2.9-pre` 转成
-   `1.2.9.0`；Release 版本从 git tag 取。不要在别处再写死版本号。
+   构建时 Windows 文件版本由 `scripts/build_nuitka.py` 把 `1.2.10-pre` 转成
+   `1.2.10.0`；Release 版本从 git tag 取。不要在别处再写死版本号。
 4. **Nuitka + UPX 策略**：只对主 exe 执行 `upx --best`。不要压 Qt DLL /
    插件：实测冷启动会从约 1.05 s 退化到约 2.2 s，已明确拒绝。
 5. **zip 体积门禁 100 MiB**（CI 用 PowerShell 的 1 MB = 1,048,576 B）。
-   1.2.9 起内置 MiSans 三个字重（共 19.7 MB），门禁从 75 提到 100 MiB；新增依赖前先估算。
+   1.2.10 起内置 MiSans 两个字重（Medium 380 / Bold 630，共 12.6 MB），门禁保持 100 MiB；新增依赖前先估算。
 6. **不要随手改更新载荷结构 / `appmodset.conf` 语义 / 单实例协议**。
    这些牵一发动全身；要改必须同时更新 `updater.py`、`app_mode.py`、
    `install-manifest.json` 生成逻辑、测试与文档。
@@ -129,25 +129,32 @@ Program Files 下写的 `recovery==true` 会被旧实例挡掉。这条合并路
 
 ## 5. UI 规则
 
-### 5.1 设置页导航
+### 5.1 设置与启动台编辑窗口
 
-当前实现是仿 WinUI 3 NavigationView（RinUI 的完整 `NavigationView` 自带
-标题栏和 StackView，不适合塞进现有 `FluentWindowBase`）：
+两个窗口都用 RinUI 的 `FluentWindow`（`FluentWindowBase` + `NavigationView`），
+标题栏、圆角、最大化行为、左侧导航栏全部由组件库提供。**不要退回手写导航条**：
+1.2.10 之前那套仿 WinUI 3 的侧栏（展开 280 / 折叠 48、汉堡按钮、左侧强调条）
+已经删除，行为与 RinUI 不一致，维护成本也高。
 
-- 展开 280 px，折叠 48 px；`objectName: "settingsNavPane"`。
-- 左上角汉堡按钮 `ic_fluent_navigation_20_regular`，40×40，
-  `objectName: "settingsNavToggle"`。
-- 导航项 40 px 高、20 px 图标、文字 x=48、选中圆角胶囊 + 左侧 3×16 强调条，
-  折叠时悬停出 ToolTip。
-- 内容标题和分类页卡片共用：
-  `contentWidth = min(windowWidth - navWidth - 48, 860)`
-  `contentX = max(24, (windowWidth - navWidth - contentWidth) / 2)`
-  改宽度公式时两边一起改，否则标题会比卡片偏 8 px。
-- `SettingsWindow` 最小 900×620，默认 1040×760。280 px 导航展开时仍要保证
-  双按钮行、宽表格、更新页顶部版本栏不裁切。
-- 所有设置分类页的 `Flickable` 统一：
-  `contentWidth: width`、`contentHeight: content.implicitHeight + 48`、
-  内容 `x/width` 用上面的公式、底部留 48 px。
+- `navigationItems` 每项 `{ title, icon, page }`，`page` 必须是**绝对 URL**
+  （`Qt.resolvedUrl("pages/settings/GeneralPage.qml")`）。NavigationView 用
+  `currentPage === itemData.page` 判断高亮，传 Component 时 `toString()` 不稳定，
+  高亮会整片失效。
+- `titleEnabled` 保持 `false`：NavigationBar 会把「返回 + 图标 + 标题」放进
+  TitleBar 的左侧区，两边都开就会看到两个标题。
+- 设置分类页在 `qml/pages/settings/` 下各是一个独立页面，由
+  `SettingsPageFrame` 提供标题与内容区。它们共用的状态（`model` / `pending` /
+  `syncing` / `updater` / `apply()` / `flush()` / `openConfirm()`）收在
+  `SettingsStore` 单例里，分类页继续用 `page.xxx` 访问，不用改调用点。
+- 分类页的 `Flickable` 统一：`contentWidth: width`、
+  `contentHeight: content.implicitHeight + 48`、内容 `x/width` 用
+  `min(width - 48, 860)` 居中、底部留 48 px。`SettingsPageFrame` 的标题用同一套
+  公式，改一边必须改另一边，否则会差 8 px。
+- `SettingsWindow` 最小 900×620、默认 1040×760；`LauncherEditorWindow` 最小
+  900×580、默认 1040×740。
+- 抓图脚本通过 `findChild(QObject, "settingsPage")` 上的 `currentIndex` 切页，
+  那个对象是 `SettingsWindow` 里的隐藏代理，与 `SettingsStore` 双向同步；
+  改名要先改 `scripts/verify_ui.py` 与 `scripts/verify_modes.py`。
 
 ### 5.2 组件与控件
 
@@ -351,7 +358,7 @@ $rel.assets | Select-Object name, size, digest
 7. **QML 图标名不存在时是空白**，不是报错；只用已验证的 `ic_fluent_*`。
 8. **设置标题与卡片宽度公式不一致**会产生 8 px 错位；改一边必须改另一边。
 9. **更新器只认 `RinLauncher.zip`**；Release 不要加第二个 zip 或改资产名。
-10. **zip 体积门禁 100 MiB**（字体占 19.7 MB），新增依赖前先看产物。
+10. **zip 体积门禁 100 MiB**（字体占 12.6 MB），新增依赖前先看产物。
 11. **qmllint 的 warning 走 stderr**；CI 必须通过
     `scripts/lint_qml.py`，不要用 PowerShell 直接循环调用。
 12. **本地根目录会生成 `appmodset.conf`**（源码探针 / 首次运行）；
@@ -359,9 +366,13 @@ $rel.assets | Select-Object name, size, digest
 13. **`gh` 不可用**；不要假设能 `gh run watch`，用 REST API 或网页。
 14. **不需要本地完整构建**；CI 是发布构建的权威，除非用户明确要求本地
     冻结包验证。
-15. **MiSans 的 `usWeightClass` 是 330 / 450 / 630**，不是 400 / 600 / 700。
-    正文靠 `QGuiApplication` 的默认字体压到 330 才命中 Regular；QML 里要
-    Demibold 得写 `font.weight: 450`，写 `Font.DemiBold`（600）会命中 Bold。
+15. **MiSans 的 `usWeightClass` 用非标准刻度**：Thin 150 / ExtraLight 200 /
+    Light 250 / Normal 305 / Regular 330 / Medium 380 / Demibold 450 /
+    Semibold 520 / Bold 630 / Heavy 700。注意 `Normal` 比 `Regular` 还细，
+    想要"更饱满的正文"不能用它。随包只放 Medium(380) 与 Bold(630)：正文把
+    `QGuiApplication` 默认字体设成 380，RinUI 的 `Text` 请求 `Font.Normal`(400)
+    也落到 380；标题请求 `Font.DemiBold`(600) 落到 630。QML 里要粗体写
+    `font.weight: 630`，不要写 `Font.DemiBold`。
 
 ## 11. 当前基线与最近工作
 
@@ -378,13 +389,16 @@ $rel.assets | Select-Object name, size, digest
   把 Nuitka 的 `sys.executable` 归一到安装目录的 `RinLauncher.exe`。
 - **1.2.9-pre**：运行时升到 Python 3.15.2；字体换成 MiSans 常规字重；
   启动台缩放改成整块界面缩放。
+- **1.2.10-pre**：设置与启动台编辑窗口改用 RinUI `FluentWindow` +
+  `NavigationView`，手写导航条删除；字体改成 Medium(380) / Bold(630) 两档；
+  托盘右键菜单改用 QML 浮层，与启动台右键菜单同一套渲染。
 
 ### 11.2 当前发布基线
 
 每次发版后只更新这一节，历史数字不要往回改。
 
-- tag / Release：`v1.2.9-pre`
-- 测试：247 passed；qmllint 46 个文件 0 失败
+- tag / Release：`v1.2.10-pre`
+- 测试：247 passed；qmllint 55 个文件 0 失败
 - 体积与 SHA-256 以 Release 页为准
 
 ### 11.3 下一步建议

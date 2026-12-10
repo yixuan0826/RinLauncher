@@ -265,7 +265,7 @@ Window {
                         objectName: "compactTitle"
                         font.pixelSize: Math.round(
                             Theme.currentTheme.typography.bodyStrongSize * compact.uiScale)
-                        font.weight: 450   // Demibold
+                        font.weight: 630   // Bold
                         color: Theme.currentTheme.colors.textColor
                         text: qsTr("启动台")
                     }
@@ -424,6 +424,45 @@ Window {
         var x = primaryWidth > 0 ? primaryX : Screen.virtualX
         var y = primaryHeight > 0 ? primaryY : Screen.virtualY
         return Qt.rect(x, y, width, height)
+    }
+
+    // 托盘右键：由 main.py 调过来。菜单项与样式和启动台的右键菜单同源，
+    // 都用 CompactMenuWindow 渲染 —— 原生 QMenu 在 Windows 上是方角系统窗口，
+    // 做不出这套圆角、间距与悬停色。
+    function showTrayMenu(x, y) {
+        compactMenu.openAtCursor(x, y, [
+            { icon: "ic_fluent_window_20_regular",
+              text: qsTr("显示启动台"),
+              action: function () { ConfigManager.requestPage("compact") } },
+            { icon: "ic_fluent_eye_off_20_regular",
+              text: qsTr("隐藏"),
+              action: function () { ConfigManager.requestPage("hide") } },
+            { separator: true },
+            { icon: "ic_fluent_apps_20_regular",
+              text: qsTr("启动台编辑"),
+              action: function () { ConfigManager.requestPage("launcher") } },
+            { icon: "ic_fluent_settings_20_regular",
+              text: qsTr("设置"),
+              action: function () { ConfigManager.requestPage("settings") } },
+            { icon: "ic_fluent_info_20_regular",
+              text: qsTr("关于与鸣谢"),
+              action: function () { ConfigManager.requestPage("about") } },
+            { separator: true },
+            { icon: "ic_fluent_arrow_undo_20_regular",
+              text: qsTr("恢复模式"),
+              action: function () { ConfigManager.requestPage("recovery") } },
+            { separator: true },
+            { icon: "ic_fluent_folder_20_regular",
+              text: qsTr("打开配置目录"),
+              action: function () { ConfigManager.openConfigFolder() } },
+            { icon: "ic_fluent_arrow_sync_20_regular",
+              text: qsTr("重新加载配置"),
+              action: function () { ConfigManager.reloadConfig() } },
+            { separator: true },
+            { icon: "ic_fluent_power_20_regular",
+              text: qsTr("退出"), danger: true,
+              action: function () { ConfigManager.requestPage("quit") } }
+        ], menuArea())
     }
 
     // 磁盘 / U 盘是热插拔的：小窗可见时每 2.5 秒重读一次（隐藏时停掉）。

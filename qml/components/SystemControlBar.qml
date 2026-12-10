@@ -145,7 +145,7 @@ RowLayout {
                     text: qsTr("音量")
                     color: root.textMain
                     font.pixelSize: root.titleSize
-                    font.weight: 450   // Demibold
+                    font.weight: 630   // Bold
                 }
 
                 Item { Layout.fillWidth: true }
@@ -233,7 +233,7 @@ RowLayout {
                     text: qsTr("Wi-Fi")
                     color: root.wifiEnabledValue ? root.activeText : root.textMain
                     font.pixelSize: root.titleSize
-                    font.weight: 450   // Demibold
+                    font.weight: 630   // Bold
                     elide: Text.ElideRight
                 }
             }
@@ -306,7 +306,7 @@ RowLayout {
                     text: qsTr("热点")
                     color: root.hotspotEnabledValue ? root.activeText : root.textMain
                     font.pixelSize: root.titleSize
-                    font.weight: 450   // Demibold
+                    font.weight: 630   // Bold
                     elide: Text.ElideRight
                 }
             }

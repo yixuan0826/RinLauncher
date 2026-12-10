@@ -117,7 +117,7 @@ Item {
                                 font.pixelSize: Math.round(
                                     Theme.currentTheme.typography.bodyStrongSize
                                     * root.scaleFactor)
-                                font.weight: 450   // Demibold
+                                font.weight: 630   // Bold
                                 color: Theme.currentTheme.colors.textColor
                                 text: root.storage.label || qsTr("存储位置")
                             }
@@ -232,7 +232,7 @@ Item {
                             font.pixelSize: Math.round(
                                 Theme.currentTheme.typography.bodyStrongSize
                                 * root.scaleFactor)
-                            font.weight: 450   // Demibold
+                            font.weight: 630   // Bold
                             color: Theme.currentTheme.colors.textColor
                             text: usbCard.device
                                 ? (usbCard.device.name || qsTr("U 盘"))
@@ -333,7 +333,7 @@ Item {
                                 font.pixelSize: Math.round(
                                     Theme.currentTheme.typography.bodyStrongSize
                                     * root.scaleFactor)
-                                font.weight: 450   // Demibold
+                                font.weight: 630   // Bold
                                 color: Theme.currentTheme.colors.textColor
                                 text: modelData.name || qsTr("磁盘")
                             }

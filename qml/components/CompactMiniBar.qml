@@ -112,7 +112,7 @@ Item {
                         Layout.fillWidth: true
                         elide: Text.ElideRight
                         font.pixelSize: root.captionPx
-                        font.weight: 450   // Demibold
+                        font.weight: 630   // Bold
                         color: Theme.currentTheme.colors.textColor
                         text: root.storage.label || qsTr("存储")
                     }
@@ -183,7 +183,7 @@ Item {
                         Layout.fillWidth: true
                         elide: Text.ElideRight
                         font.pixelSize: root.captionPx
-                        font.weight: 450   // Demibold
+                        font.weight: 630   // Bold
                         color: Theme.currentTheme.colors.textColor
                         text: root.usbDevices.length > 0
                             ? (root.usbDevices[0].name || qsTr("U 盘"))

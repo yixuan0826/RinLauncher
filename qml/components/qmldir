@@ -16,6 +16,7 @@ RecoveryGroup 1.0 RecoveryGroup.qml
 RinComboBox 1.0 RinComboBox.qml
 RinToast 1.0 RinToast.qml
 SettingsGroup 1.0 SettingsGroup.qml
+SettingsPageFrame 1.0 SettingsPageFrame.qml
 SlotListEditor 1.0 SlotListEditor.qml
 SlotKindSelector 1.0 SlotKindSelector.qml
 SlotPreviewCard 1.0 SlotPreviewCard.qml

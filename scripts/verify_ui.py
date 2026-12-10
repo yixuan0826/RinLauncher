@@ -225,7 +225,7 @@ def main() -> int:
 
         # ── 拼音搜索：输入首字母看结果条数 ──
         search_field = editor.root_window.findChild(QObject, "slotSearchField")
-        page = editor.root_window.findChild(QObject, "launcherSettingsPage")
+        page = editor.root_window.findChild(QObject, "LauncherSettingsPage")
         report["search_field_found"] = search_field is not None
         if search_field is not None and page is not None:
             # pz = 「配置」；首字母能命中「配置目录」「重载配置」之类的槽位。
@@ -269,12 +269,19 @@ def main() -> int:
         report["notifications"] = launcher.config_manager.getNotificationSettings()[
             "categories"]
         if page is not None:
-            for index, name in ((3, "settings-update"), (2, "settings-notification"),
-                                (5, "settings-storage"), (6, "settings-about")):
+            # sections 顺序：0 通用 / 1 个性化 / 2 窗口 / 3 通知 / 4 更新 /
+            # 5 备份 / 6 存储 / 7 关于。名字和下标必须对上，否则抓的是别的页。
+            wanted = {3: "settings-notification", 4: "settings-update",
+                      6: "settings-storage", 7: "settings-about"}
+            # 必须逐页走过去：NavigationView 在上一次 push 没结束时会把新的
+            # push 推迟，跳跃切页（3 → 6）会让后面的截图拍到上一页的内容。
+            for index in range(8):
                 page.setProperty("currentIndex", index)
-                wait(400)
-                report["screenshots"][name] = grab(
-                    settings.root_window, name, backdrop)
+                wait(800)
+                name = wanted.get(index)
+                if name:
+                    report["screenshots"][name] = grab(
+                        settings.root_window, name, backdrop)
             page.setProperty("currentIndex", 0)
         settings.root_window.hide()
     else:

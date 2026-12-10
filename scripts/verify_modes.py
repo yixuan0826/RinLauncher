@@ -121,7 +121,12 @@ def main() -> int:
     print(json.dumps(report, ensure_ascii=False, indent=2))
     launcher.quit()
     wait(300)
-    return 0
+    sys.stdout.flush()
+    # 同 verify_ui：RinUI 的浅色/深色监听线程在解释器退出时来不及收尾，
+    # 会把退出码带成 0xC0000409。报告已经落盘，直接结束进程。
+    import os
+
+    os._exit(0)
 
 
 if __name__ == "__main__":
