@@ -107,9 +107,11 @@ DROP_QT_DLL_PREFIXES = (
     "qt6labssynchronizer", "qt6labswavefrontmesh",
     # 1.2.10 起 RinUI 只用 QtQuick.Controls.Basic：全仓库 qml/ 与 RinUI 包里
     # 没有一处 import QtQuick.Controls.FluentWinUI3，也没有 `QtQuick.NativeStyle`
-    # 与 `Qt/labs/stylekit`。Nuitka 的 pyside6 插件是全量收集，这三套纯属白送。
+    # 与 `Qt/labs/stylekit`。Nuitka 的 pyside6 插件是全量收集，这两套纯属白送。
     # Windows / Fusion 仍是默认样式解析的候选，按上面的规则保留。
-    "qt6quickcontrols2fluentwinui3", "qt6labsstylekit", "qt6qmlworkerscript",
+    # `Qt6QmlWorkerScript` 不在删除清单里：QML 层没人直接写 WorkerScript，但
+    # Qt6Qml.dll 在 C++ 侧硬依赖它，删了会让冻结包启动时 QtQuick.pyd 加载失败。
+    "qt6quickcontrols2fluentwinui3", "qt6labsstylekit",
 )
 DROP_QML_DIRS = (
     "QtWebEngine", "QtWebView", "QtWebChannel", "QtWebSockets",
