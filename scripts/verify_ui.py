@@ -23,9 +23,9 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 import RinUI  # noqa: F401
-from PySide6.QtCore import QEventLoop, QMetaObject, QObject, Qt, QTimer
+from PySide6.QtCore import QEventLoop, QMetaObject, QObject, Qt, QTimer, QUrl
 from PySide6.QtGui import QColor, QImage, QPainter
-from PySide6.QtQml import QQmlExpression
+from PySide6.QtQml import QQmlComponent, QQmlExpression
 from PySide6.QtWidgets import QApplication
 
 from rin_launcher import __version__
@@ -273,19 +273,67 @@ def main() -> int:
             "categories"]
         if page is not None:
             # sections 顺序：0 通用 / 1 个性化 / 2 窗口 / 3 通知 / 4 更新 /
-            # 5 备份 / 6 存储 / 7 关于。名字和下标必须对上，否则抓的是别的页。
-            wanted = {3: "settings-notification", 4: "settings-update",
-                      6: "settings-storage", 7: "settings-about"}
-            # 必须逐页走过去：NavigationView 在上一次 push 没结束时会把新的
-            # push 推迟，跳跃切页（3 → 6）会让后面的截图拍到上一页的内容。
-            for index in range(8):
+            # 5 备份 / 6 存储 / 7 关于 / 8 鸣谢。
+            names = ["general", "personalization", "window", "notification",
+                     "update", "backup", "storage", "about", "acknowledgement"]
+            targets = ["GeneralPage.qml", "PersonalizationPage.qml",
+                       "WindowPage.qml", "NotificationPage.qml", "UpdatePage.qml",
+                       "BackupPage.qml", "StoragePage.qml", "AboutPage.qml",
+                       "AcknowledgementPage.qml"]
+            # 切页是异步的：只写 currentIndex 时左侧高亮立刻变、右侧内容还没跟上，
+            # 直接等固定时长会拍到上一页（1.2.11 的「关于」截图就拍成了存储页）。
+            # 这里轮询 NavigationView 的 currentPageUrl，确认真的切过去了再抓。
+            stalled: list[str] = []
+            for index, section in enumerate(names):
+                name = f"settings-{section}"
                 page.setProperty("currentIndex", index)
-                wait(800)
-                name = wanted.get(index)
-                if name:
-                    report["screenshots"][name] = grab(
-                        settings.root_window, name, backdrop)
+                for _ in range(30):
+                    wait(200)
+                    current = str(settings.root_window.property("currentPageUrl") or "")
+                    if current.endswith(targets[index]):
+                        break
+                else:
+                    stalled.append(name)
+                # 页面到位之后再给一帧，让布局与图片解码落定。
+                wait(350)
+                report["screenshots"][name] = grab(
+                    settings.root_window, name, backdrop)
+            report["settings_page_stalled"] = stalled
             page.setProperty("currentIndex", 0)
+            wait(600)
+
+        # 离线包安装确认弹窗只在「选择本地 zip」之后出现，验收脚本碰不到那条
+        # 真实路径，这里单独造一个实例抓图 —— 它在 1.2.11 崩过一次。
+        risk_component = QQmlComponent(
+            settings.engine,
+            QUrl.fromLocalFile(str(PROJECT_ROOT / "qml" / "dialogs"
+                                   / "RiskConfirmDialog.qml")))
+        if risk_component.isError():
+            report["risk_dialog_error"] = [
+                error.toString() for error in risk_component.errors()]
+        else:
+            risk = risk_component.create()
+            if risk is not None:
+                risk.setProperty("phrase", "我确认执行并自担风险")
+                risk.setProperty("x", 240)
+                risk.setProperty("y", 180)
+                risk.setProperty("visible", True)
+                wait(400)
+                report["screenshots"]["risk-dialog"] = grab(
+                    risk, "risk-dialog", backdrop)
+                risk.deleteLater()
+
+        # 最小尺寸 900×620 下再抓一次更新页：AGENTS.md 5.3 要求最后一张卡片
+        # 能滚到、不被底边裁切，而更新页是全套设置里最长的一页。
+        settings.root_window.resize(900, 620)
+        wait(600)
+        if page is not None:
+            page.setProperty("currentIndex", 4)
+            wait(900)
+        report["screenshots"]["settings-update-min"] = grab(
+            settings.root_window, "settings-update-900x620", backdrop)
+        settings.root_window.resize(1040, 760)
+        wait(400)
         settings.root_window.hide()
     else:
         report["settings_error"] = True

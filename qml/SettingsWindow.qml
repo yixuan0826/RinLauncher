@@ -51,6 +51,12 @@ FluentWindow {
 
     navigationItems: pages
 
+    // 验收脚本用：NavigationView 已经切到的页面 URL。切页是异步的，
+    // 只写 SettingsStore.currentIndex 时左侧高亮立刻变、右侧内容还没跟上，
+    // 抓图会拍到上一页 —— 1.2.11 的「关于」截图就拍成了存储页。
+    readonly property string currentPageUrl: navigationView
+        ? String(navigationView.currentPage || "") : ""
+
     // 本窗口换色时自己已经当场应用；这里接住其他来源（恢复默认 / 导入配置 /
     // 外部修改 config.yaml）的强调色变化。
     function applyAccentColor() {
