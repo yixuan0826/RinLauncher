@@ -20,6 +20,7 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from PySide6.QtCore import QEventLoop, QObject, QTimer
 from PySide6.QtGui import QColor, QImage, QPainter
+from PySide6.QtQml import QQmlExpression
 from PySide6.QtWidgets import QApplication
 
 import RinUI  # noqa: F401
@@ -34,6 +35,14 @@ def wait(ms: int) -> None:
     loop = QEventLoop()
     QTimer.singleShot(ms, loop.quit)
     loop.exec()
+
+
+def actual_theme(window: Any) -> str:
+    """从窗口引擎里读实际主题；抓图底色要跟着主题走，否则白字会糊在白底上。"""
+    expression = QQmlExpression(
+        window.engine.rootContext(), window.root_window, "ThemeManager.get_theme()")
+    value = expression.evaluate()
+    return str(value[0]) if isinstance(value, tuple) else str(value)
 
 
 def grab(window: Any, name: str, background: str = "#cdd8e4") -> str:
@@ -83,7 +92,11 @@ def main() -> int:
     wait(900)
     compact = launcher.compact.root_window
     report: dict[str, Any] = {"screenshots": {}, "modes": {}}
-    report["screenshots"]["normal"] = grab(compact, "normal")
+    # 云母背景在抓图里是透明的：合成底色必须跟主题一致，否则深色主题的浅色文字
+    # 会被糊在默认的浅蓝灰底上，截图根本看不清。
+    report["theme"] = actual_theme(launcher.compact)
+    backdrop = "#1f1f1f" if report["theme"] == "Dark" else "#f3f3f3"
+    report["screenshots"]["normal"] = grab(compact, "normal", backdrop)
 
     cm.updateSettings({"compactMode": "mini"})
     wait(700)
@@ -93,7 +106,7 @@ def main() -> int:
         "width": compact.width(), "height": compact.height(),
         "mode": compact.property("windowMode"),
     }
-    report["screenshots"]["mini"] = grab(compact, "mini")
+    report["screenshots"]["mini"] = grab(compact, "mini", backdrop)
 
     cm.updateSettings({"compactMode": "normal"})
     wait(500)
@@ -101,7 +114,7 @@ def main() -> int:
     # OOBE
     if launcher.show_oobe():
         wait(800)
-        report["screenshots"]["oobe"] = grab(launcher.oobe.root_window, "oobe")
+        report["screenshots"]["oobe"] = grab(launcher.oobe.root_window, "oobe", backdrop)
         launcher.oobe.root_window.hide()
 
     # 个性化页
@@ -111,9 +124,16 @@ def main() -> int:
         page = launcher.settings.root_window.findChild(QObject, "settingsPage")
         if page is not None:
             page.setProperty("currentIndex", 1)
-            wait(600)
+            # 切页是异步的：写 currentIndex 只让左侧高亮变，NavigationView 的内容
+            # 还在 push，等固定时长会拍到上一页（通用页）。等它真的切过去再抓。
+            for _ in range(30):
+                wait(200)
+                current = str(launcher.settings.root_window.property("currentPageUrl") or "")
+                if current.endswith("PersonalizationPage.qml"):
+                    break
+            wait(350)
             report["screenshots"]["personalization"] = grab(
-                launcher.settings.root_window, "personalization")
+                launcher.settings.root_window, "personalization", backdrop)
         launcher.settings.root_window.hide()
 
     (OUTPUT / "report.json").write_text(
