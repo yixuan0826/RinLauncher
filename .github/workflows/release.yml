@@ -49,6 +49,11 @@ jobs:
       - name: QML lint
         run: python scripts/lint_qml.py
 
+      # qmllint 不校验「给不存在的属性赋值」：1.2.11 的更新页就因为
+      # TextInput.placeholderText 白屏，而 lint 是绿的。这里让真实引擎编译一遍。
+      - name: QML load
+        run: python scripts/check_qml_load.py
+
       - name: Build (Nuitka standalone + UPX)
         run: python scripts/build_nuitka.py --upx
 
