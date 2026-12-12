@@ -57,7 +57,7 @@ rin_launcher/   后端。__init__.py 是版本号唯一来源；main.py 入口�
                 elevation / runtime / single_instance / logging_setup 各管一块；其余按功能分。
 qml/            CompactWindow（小窗，别随便加 QtQuick.Window）、LauncherEditorWindow、
                 SettingsWindow、RecoveryWindow、OobeWindow；pages/ components/ dialogs/。
-scripts/        build_nuitka / build_zip / build_manifest / lint_qml / verify_ui / bench_frozen / repair.ps1
+scripts/        build_nuitka / build_zip / build_manifest / lint_qml / check_qml_load / verify_ui / bench_frozen / repair.ps1
 tests/ docs/    pytest（改行为必须补回归测试）；Nuitka 迁移、RinUI 补丁等长文档。
 .github/        ci.yml（main）、release.yml（v* tag）。
 ```
@@ -164,7 +164,8 @@ tests/ docs/    pytest（改行为必须补回归测试）；Nuitka 迁移、Rin
   改一边必须改另一边，否则差 8 px。
 - `SettingsWindow` 最小 900×620、默认 1040×760；`LauncherEditorWindow` 最小 900×580、默认 1040×740。
 - 抓图脚本用 `findChild(QObject, "settingsPage")` 的 `currentIndex` 切页，那个对象是隐藏代理，
-  与 `SettingsStore` 双向同步；改名要先改 `scripts/verify_ui.py` 与 `verify_modes.py`。
+  与 `SettingsStore` 双向同步；改名要先改 `scripts/verify_ui.py` 与 `verify_modes.py`。切页是
+  异步的，抓图前还要按 `SettingsWindow.currentPageUrl` 轮询到目标页（见第 10 节第 21 条）。
 
 ### 5.2 组件与控件
 
@@ -197,6 +198,7 @@ UI 改动至少检查：1040×760 默认、900×620 最小、导航展开 / 折�
 .venv-nuitka\Scripts\python.exe -m ruff check rin_launcher tests scripts --no-cache
 .venv-nuitka\Scripts\python.exe -m pytest tests -q
 .venv-nuitka\Scripts\python.exe scripts\lint_qml.py
+.venv-nuitka\Scripts\python.exe scripts\check_qml_load.py
 .venv-nuitka\Scripts\python.exe scripts\build_nuitka.py --zig --upx   # 无 MSVC：只用 Zig，跳过 LTO
 .venv-nuitka\Scripts\python.exe scripts\build_nuitka.py --upx         # CI / 有 MSVC：自动 --lto=yes
 ```
@@ -209,7 +211,7 @@ UI 改动至少检查：1040×760 默认、900×620 最小、导航展开 / 折�
 2. **先复现**：能写失败测试就写；不能就保留日志 / 命令输出作为证据。
 3. **最小改动**：只改与问题相关的代码；不顺手重构、不改行尾、不动 lockfile、不加不必要依赖。
 4. **补测试**：新增行为至少一个回归测试；重启 / 恢复 / 更新 / 单实例这类路径优先做纯函数或脚本内容测试，避免真弹 UAC。
-5. **跑检查**：ruff + pytest + qmllint；UI 改动加 verify_ui / verify_modes。
+5. **跑检查**：ruff + pytest + qmllint + `check_qml_load`；UI 改动加 verify_ui / verify_modes。
 6. **同步文档**：CHANGELOG、README（当前版本 / 版本记录）、ROADMAP；行为或构建变化补 `docs/`。
 7. **提交**：一次一件事；`git add` 具体文件，不用 `git add -A`；Conventional Commits，中文正文；提交前 `git status` 和 `git diff --check`。
 8. **推送前确认**：工作区干净、版本号正确、CHANGELOG 标题能被 CI 正则匹配、没有 `appmodset.conf` / `data/` 混入。
@@ -329,6 +331,15 @@ $rel.assets | Select-Object name, size, digest
     `tray.describe_tray_support()` 会把 `elevated` 记进启动日志；`QMenu.aboutToShow`
     是第二条右键路径，它不依赖托盘消息窗口。托盘浮层窗口用 `Qt.Tool`，**不要用
     `Qt.Popup`**：Popup 一失去 active 就自动关闭，而托盘右键时前台窗口是别人的。
+20. **`qmllint` 不校验「给不存在的属性赋值」**。`RiskConfirmDialog.qml` 在 `TextInput`
+    上写了 `placeholderText`（那是 `TextField` 的属性），qmllint 59 个文件全绿、CI 全绿，
+    用户一开更新页直接白屏。这类错误只在 `QQmlComponent` 编译期报
+    `Cannot assign to non-existent property`。`scripts/check_qml_load.py` 用真实引擎
+    逐个编译 `qml/` 下的文件，已接进 CI / Release / pytest —— **改 QML 后必须跑**。
+21. **抓图脚本切页要等真的切过去**。`verify_ui.py` 写 `settingsPage.currentIndex` 只会让
+    左侧高亮立刻变，NavigationView 的内容是异步 push 的，等固定时长不可靠（1.2.11 的
+    `settings-about.png` 就存成了存储页）。按 `SettingsWindow.currentPageUrl` 轮询到目标
+    页 URL 再抓；页面循环也要覆盖满 9 页，别写成 `range(8)`。
 
 ## 11. 当前基线与最近工作
 
@@ -349,8 +360,8 @@ Win10 上不铺系统材质、靠 region 加关掉 DWM 非客户区渲染出圆�
 
 ### 11.2 当前发布基线
 
-每次发版后只更新这一节，历史数字不要往回改：tag / Release `v1.2.11-pre`；测试 356 passed，
-qmllint 59 个文件 0 失败；体积与 SHA-256 以 Release 页为准。
+每次发版后只更新这一节，历史数字不要往回改：tag / Release `v1.2.11-pre`；测试 368 passed，
+qmllint 与 `check_qml_load` 各 59 个文件 0 失败；体积与 SHA-256 以 Release 页为准。
 
 ### 11.3 下一步建议
 

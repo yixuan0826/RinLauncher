@@ -31,6 +31,22 @@
 - **设置 → 存储的拼音搜索验收一直空跑**。`scripts/verify_ui.py` 找的是
   `"LauncherSettingsPage"`，QML 里 `objectName` 实际是 `"launcherSettingsPage"`，
   `findChild` 永远返回 `None`，`report["search"]` 从来没被填过。
+- **设置 → 更新整页加载失败（白屏）**。`RiskConfirmDialog.qml` 在 `TextInput` 上写了
+  `placeholderText` —— 那是 `TextField` 的属性，`TextInput` 没有，QML 编译期直接报
+  `Cannot assign to non-existent property`，整个更新页连带打不开。改用独立 `Text`
+  做占位提示。这类错误 `qmllint` 查不出来（它对属性存在性不做类型检查），所以另加
+  `scripts/check_qml_load.py`：用真实 `QQmlEngine` 逐个编译 `qml/` 下的文件，接进
+  CI、Release 与 pytest 三重门禁。
+- **更新页顶部「最新版本」显示成比当前更旧的版本号**。它取的是列表第一条，而列表按
+  发布时间排、始终包含全部版本，于是「当前 v1.2.11-pre / 最新 v1.2.10-pre / 已是最新
+  版本」三句自相矛盾。现在只在确实存在更高版本时才有值，否则显示「—」。
+- **「修复安装（回滚）」的确认文案还在说「用更新前备份覆盖」**。`backup-*` 备份目录
+  在 1.2.11 已整体下线，修复实际是从安装目录的 `repair.zip` 解压，文案改成照实描述，
+  按钮名也去掉「（回滚）」—— 回滚是页面底部另一条独立流程。
+- **抓图验收漏掉鸣谢页、且抓到的页面会慢一拍**。`verify_ui.py` 的页面循环只走到
+  `range(8)`，第 9 页（鸣谢）从没被抓过；切页又是异步的，只写 `currentIndex` 时左侧
+  高亮立刻变、右侧内容还没跟上，`settings-about.png` 实际存的是存储页。现在按
+  `SettingsWindow.currentPageUrl` 轮询到页面真的切过去再抓，9 页全覆盖。
 
 ### 变更
 
