@@ -89,50 +89,29 @@ Item {
 
         RowLayout {
             Layout.fillWidth: true
-            Layout.preferredHeight: 72
+            Layout.preferredHeight: 64
             Layout.leftMargin: 24
             Layout.rightMargin: 24
-            spacing: 14
+            spacing: 10
 
-            Frame {
-                Layout.alignment: Qt.AlignVCenter
-                Layout.preferredWidth: 46
-                Layout.preferredHeight: 46
-                radius: Theme.currentTheme.appearance.windowRadius
-                color: Theme.currentTheme.colors.controlSecondaryColor
-
-                AppIcon {
-                    anchors.centerIn: parent
-                    iconKey: "ic_fluent_apps_20_regular"
-                    iconSize: 24
-                    tint: Theme.currentTheme.colors.textColor
-                }
-            }
-
-            ColumnLayout {
-                Layout.alignment: Qt.AlignVCenter
-                spacing: 2
-
-                Text {
-                    typography: Typography.Title
-                    color: Theme.currentTheme.colors.textColor
-                    text: qsTr("启动台")
-                }
-            }
-
-            Item { Layout.fillWidth: true }
-
+            // 这里原来有一个 46px 的应用图标块加一行 Title 字号的大标题，
+            // 和窗口 TitleBar 上的「启动台设置」重复 —— 一页两个标题，还白吃
+            // 掉一行高度。既然窗口只有一个页面，标题交给 TitleBar 就够了，
+            // 省下的空间让搜索框能铺开。
             TextField {
                 id: searchField
                 objectName: "slotSearchField"
-                Layout.preferredWidth: 220
-                placeholderText: qsTr("搜索（支持拼音首字母）")
+                Layout.fillWidth: true
+                Layout.maximumWidth: 420
+                placeholderText: qsTr("搜索应用（支持全拼与首字母）")
                 text: launcherSettings.searchQuery
                 onTextChanged: {
                     launcherSettings.searchQuery = text
                     launcherSettings.refreshSearch()
                 }
             }
+
+            Item { Layout.fillWidth: true }
 
             Button {
                 text: qsTr("从开始菜单添加")
@@ -200,6 +179,17 @@ Item {
                     iconKey: "ic_fluent_dock_row_20_regular"
                     title: qsTr("应用面板")
 
+                    // 一句话讲清这组管什么：三组并排时，光看标题分不出
+                    // 「应用面板」和「存储与磁盘」在小窗上的位置关系。
+                    Text {
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
+                        typography: Typography.Caption
+                        color: Theme.currentTheme.colors.textSecondaryColor
+                        text: qsTr("小窗主面板上的格子。这里的顺序就是小窗里的显示顺序，最多 %1 格。")
+                            .arg(launcherSettings.panelCapacity)
+                    }
+
                     // 配置里手动塞了超过 10 格时说明一声：小窗只会显示前 10 格。
                     Text {
                         Layout.fillWidth: true
@@ -231,6 +221,14 @@ Item {
                     visible: !launcherSettings.searching
                     iconKey: "ic_fluent_hard_drive_20_regular"
                     title: qsTr("存储与磁盘")
+
+                    Text {
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
+                        typography: Typography.Caption
+                        color: Theme.currentTheme.colors.textSecondaryColor
+                        text: qsTr("小窗第三行的存储卡与 U 盘卡。存储位置决定点「存储」时打开哪个目录。")
+                    }
 
                     FormRow {
                         label: qsTr("存储位置")

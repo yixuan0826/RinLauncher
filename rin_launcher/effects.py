@@ -147,6 +147,70 @@ def apply_round_window_region(window: Any, radius: int) -> bool:
         return False
 
 
+_DWMNCRP_DISABLED = 1
+_DWMWA_NCRENDERING_POLICY = 2
+
+
+class _Margins(ctypes.Structure):
+    """``MARGINS``：DwmExtendFrameIntoClientArea 的参数。"""
+
+    _fields_ = [
+        ("cxLeftWidth", ctypes.c_int),
+        ("cxRightWidth", ctypes.c_int),
+        ("cyTopHeight", ctypes.c_int),
+        ("cyBottomHeight", ctypes.c_int),
+    ]
+
+
+def disable_dwm_frame(window: Any) -> bool:
+    """去掉 DWM 给顶层窗口补的非客户区边框与投影（Win10 方角白底的来源）。
+
+    无边框窗口在 Windows 上仍然是一个带非客户区的顶层窗口：DWM 会为它画一圈
+    边框 / 投影。``DWMWA_BORDER_COLOR``（34）能把这圈填成透明，但**那是 Win11
+    才有的属性**，在 Win10 上调它只会拿到 ``E_INVALIDARG`` 什么也不发生。于是
+    ``SetWindowRgn`` 裁掉了客户区、QML 卡片也画成了圆角，最外层那圈 DWM 边框
+    仍是矩形 —— 浅色主题下就是用户看到的「圆角窗口外一圈方角白底」。
+
+    这里做两件事，都不依赖 Win11 的属性：
+
+    * ``DwmExtendFrameIntoClientArea`` 传全 0，让 DWM 不再把非客户区算进客户区；
+    * ``DWMWA_NCRENDERING_POLICY`` 设为 ``DWMNCRP_DISABLED``，彻底关掉非客户区渲染。
+
+    返回是否至少有一项调用成功。非 Windows / 拿不到句柄时返回 False。
+    """
+    if sys.platform != "win32":
+        return False
+    hwnd = _hwnd(window)
+    if not hwnd:
+        return False
+    try:
+        from ctypes import wintypes
+
+        dwm = ctypes.windll.dwmapi
+        dwm.DwmExtendFrameIntoClientArea.argtypes = [
+            wintypes.HWND, ctypes.POINTER(_Margins)]
+        dwm.DwmExtendFrameIntoClientArea.restype = ctypes.c_long
+        margins = _Margins(0, 0, 0, 0)
+        frame_ok = dwm.DwmExtendFrameIntoClientArea(
+            wintypes.HWND(hwnd), ctypes.byref(margins)) == 0
+
+        dwm.DwmSetWindowAttribute.argtypes = [
+            wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
+        dwm.DwmSetWindowAttribute.restype = ctypes.c_long
+        policy = ctypes.c_int(_DWMNCRP_DISABLED)
+        policy_ok = dwm.DwmSetWindowAttribute(
+            wintypes.HWND(hwnd), _DWMWA_NCRENDERING_POLICY,
+            ctypes.byref(policy), ctypes.sizeof(policy)) == 0
+        if not (frame_ok or policy_ok):
+            logger.debug(
+                "DWM frame removal refused: extend=%s policy=%s",
+                frame_ok, policy_ok)
+        return frame_ok or policy_ok
+    except Exception:
+        logger.debug("Failed to disable the DWM frame", exc_info=True)
+        return False
+
+
 def apply_win11_round_corners(window: Any) -> None:
     """给无边框窗口套上 Win11 的 8px 圆角。
 

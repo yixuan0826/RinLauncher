@@ -56,6 +56,9 @@ Window {
     property int offsetY: 0
     property int compactTransparency: 82
     property int miniTransparency: 30
+    // 由 rin_launcher/main.py 在创建窗口时按 is_win11() 注入。默认 true 是保守
+    // 选择：万一属性没送到，Win11 的既有表现不受影响。
+    property bool win11: true
 
     readonly property bool normalMode: windowMode === "normal"
     readonly property bool miniMode: windowMode === "mini"
@@ -242,12 +245,19 @@ Window {
             radius: compact.surfaceRadius
             // 上了云母就走用户设定的透明度，让材质透上来；没上材质时留一个
             // 不透明下限，避免文字直接铺在壁纸上。
+            //
+            // Win10 没有系统材质也没有系统圆角，卡片就是窗口上唯一的可见表面：
+            // 这里必须完全不透明。半透明会让 DWM 画在窗口矩形上的那层底色透出
+            // 来 —— 圆角以内是卡片、圆角以外是方角底，看起来就是「圆角窗口下
+            // 面压着一个方角的底」。
             color: Qt.rgba(Theme.currentTheme.colors.backgroundColor.r,
                            Theme.currentTheme.colors.backgroundColor.g,
                            Theme.currentTheme.colors.backgroundColor.b,
-                           compact.backdropActive
-                               ? compact.cardAlpha
-                               : Math.max(0.62, compact.cardAlpha))
+                           compact.win11
+                               ? (compact.backdropActive
+                                  ? compact.cardAlpha
+                                  : Math.max(0.62, compact.cardAlpha))
+                               : 1.0)
             border.width: 0
         }
 
@@ -430,6 +440,17 @@ Window {
     CompactMenuWindow {
         id: compactMenu
         scaleFactor: compact.uiScale
+    }
+
+    // 托盘右键走信号而不是 QMetaObject.invokeMethod：QML 函数的松类型参数是
+    // QVariant，Python 侧 Q_ARG(int, …) 匹配不上时 invokeMethod 会静默失败，
+    // 表现就是「右键点托盘什么都不发生」。
+    Connections {
+        target: typeof TrayBridge !== "undefined" ? TrayBridge : null
+
+        function onShowMenu(x, y) {
+            compact.showTrayMenu(x, y)
+        }
     }
 
     function menuArea() {

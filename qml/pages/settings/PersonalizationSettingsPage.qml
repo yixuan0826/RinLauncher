@@ -11,6 +11,10 @@ Item {
 
     property var page
 
+    // 由 main.py 在创建窗口时注入的 context property。防御式取值：抓图脚本与
+    // 单元测试里这个引擎未必注入了它，缺省按 Win11 处理（保持既有表现）。
+    readonly property bool win11: typeof IsWin11 !== "undefined" ? IsWin11 : true
+
     // 颜色选择器在组件构造阶段会从默认红色发出一次 colorChanged。
     // 只有「已完成回填」且「用户真正打开过选择器」时才把它当成用户操作。
     property bool accentReady: false
@@ -222,15 +226,50 @@ Item {
 
                 FormRow {
                     label: qsTr("材质")
-                    description: qsTr("启动台固定亚克力（Acrylic），设置 / 引导 / 编辑 / 恢复窗口固定云母（Mica）")
+                    // 原来写的是「启动台固定亚克力（Acrylic），设置 / 引导 /
+                    // 编辑 / 恢复窗口固定云母（Mica）」—— 英文术语、四类窗口
+                    // 全列一遍，读起来像设计文档。用户只需要知道「哪个窗口什么
+                    // 质感」。
+                    description: qsTr("启动台用亚克力，其它窗口用云母")
+                }
+
+                // Win10 的 Acrylic 由 DWM 单独合成、不遵守窗口裁剪区，圆角和材质
+                // 没法同时成立。1.2.10 起 Win10 直接放弃材质、改用不透明卡片，
+                // 所以这里的滑杆在 Win10 上没有作用对象 —— 禁掉并说明原因，
+                // 比留一个拖了没反应的控件诚实。
+                Rectangle {
+                    Layout.fillWidth: true
+                    visible: !pageRoot.win11
+                    implicitHeight: win10Note.implicitHeight + 24
+                    radius: Theme.currentTheme.appearance.windowRadius
+                    color: Qt.rgba(Theme.currentTheme.colors.systemCautionColor.r,
+                                   Theme.currentTheme.colors.systemCautionColor.g,
+                                   Theme.currentTheme.colors.systemCautionColor.b,
+                                   0.12)
+
+                    Text {
+                        id: win10Note
+                        anchors.fill: parent
+                        anchors.margins: 12
+                        wrapMode: Text.Wrap
+                        typography: Typography.Caption
+                        color: Theme.currentTheme.colors.textColor
+                        text: qsTr("Windows 10 上透明度调整已停用：系统的亚克力材质由桌面窗口管理器单独合成，"
+                                   + "不遵守窗口圆角裁剪，圆角外会露出一圈方角底色。为保证启动台保持圆角，"
+                                   + "这里改用不透明卡片显示。升级到 Windows 11 后本设置会自动恢复。")
+                    }
                 }
 
                 FormRow {
                     label: qsTr("完整启动台透明度")
-                    description: qsTr("%1%（越大越透）").arg(Math.round(compactSlider.value))
+                    enabled: pageRoot.win11
+                    description: pageRoot.win11
+                        ? qsTr("%1%（越大越透）").arg(Math.round(compactSlider.value))
+                        : qsTr("Windows 10 上不可用")
                     Slider {
                         id: compactSlider
                         Layout.preferredWidth: 240
+                        enabled: pageRoot.win11
                         from: 0
                         to: 90
                         stepSize: 1
@@ -243,10 +282,14 @@ Item {
 
                 FormRow {
                     label: qsTr("迷你启动台透明度")
-                    description: qsTr("%1%（越大越透）").arg(Math.round(miniSlider.value))
+                    enabled: pageRoot.win11
+                    description: pageRoot.win11
+                        ? qsTr("%1%（越大越透）").arg(Math.round(miniSlider.value))
+                        : qsTr("Windows 10 上不可用")
                     Slider {
                         id: miniSlider
                         Layout.preferredWidth: 240
+                        enabled: pageRoot.win11
                         from: 0
                         to: 90
                         stepSize: 1

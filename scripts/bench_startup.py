@@ -57,6 +57,17 @@ launcher.show_compact()
 app.processEvents()
 mark("compact-window-visible")
 
+# 首帧之后再量「用户点了设置 / 编辑」这条路径。三个窗口共享 QML 引擎之后，
+# 这两段的耗时全看引擎里已经缓存了多少组件 —— 1.2.11 把 shared_engine 从
+# False 改成 True，本机 offscreen 实测编辑窗口从 2334 ms 降到 840 ms。
+launcher.create_editor_window()
+app.processEvents()
+mark("editor-window-loaded")
+
+launcher.create_settings_window()
+app.processEvents()
+mark("settings-window-loaded")
+
 
 def finish() -> None:
     launcher.quit()

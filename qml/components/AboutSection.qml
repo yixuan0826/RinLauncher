@@ -61,7 +61,10 @@ ColumnLayout {
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap
                     color: Theme.currentTheme.colors.textSecondaryColor
-                    text: qsTr("常驻桌面右下角的启动台小窗，配独立的启动台编辑窗口与设置窗口。")
+                    // 这里原来是一句「常驻桌面右下角的启动台小窗，配独立的启动台
+                    // 编辑窗口与设置窗口」—— 用户已经打开关于页了，再把产品名
+                    // 解释一遍属于自说自话。改成一句真正的说明。
+                    text: qsTr("常驻桌面右下角，点一下就启动。")
                 }
 
                 RowLayout {

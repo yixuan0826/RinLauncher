@@ -14,12 +14,35 @@ def test_window_backdrop_by_role(monkeypatch):
     other = object()
 
     monkeypatch.setattr(main, "is_win11", lambda: False)
-    # 启动台始终 Acrylic；Win10 的其它窗口不铺材质（QML 用不透明背景）。
-    assert main.Launcher._window_backdrop(launcher, launcher.compact) == "acrylic"
+    # Win10 上**任何**窗口都不铺系统材质，启动台也不例外。
+    # Acrylic 由 DWM 单独合成、不遵守 SetWindowRgn，圆角和材质没法同时成立；
+    # 1.2.10 起选圆角。这里对 compact 也断言 none：它曾经是 acrylic，导致
+    # 每次 show_compact() 都把刚降级的材质重新铺回去。
+    assert main.Launcher._window_backdrop(launcher, launcher.compact) == "none"
     assert main.Launcher._window_backdrop(launcher, other) == "none"
 
     monkeypatch.setattr(main, "is_win11", lambda: True)
+    # Win11：启动台仍走 Acrylic（置底挂件用云母会变成实色灰），其它窗口云母。
+    assert main.Launcher._window_backdrop(launcher, launcher.compact) == "acrylic"
     assert main.Launcher._window_backdrop(launcher, other) == "mica"
+
+
+def test_disable_dwm_frame_is_a_noop_off_windows(monkeypatch):
+    """非 Windows 上必须安静返回 False，不能抛异常。"""
+    from rin_launcher import effects
+
+    monkeypatch.setattr(effects.sys, "platform", "linux")
+    assert effects.disable_dwm_frame(object()) is False
+
+
+def test_disable_dwm_frame_tolerates_missing_handle(monkeypatch):
+    from rin_launcher import effects
+
+    class _NoHandle:
+        def winId(self):
+            raise RuntimeError("window destroyed")
+
+    assert effects.disable_dwm_frame(_NoHandle()) is False
 
 
 def test_corrupt_rinui_json_restored_from_backup(tmp_path: Path, monkeypatch):

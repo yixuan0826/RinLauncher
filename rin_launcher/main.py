@@ -61,7 +61,7 @@ ICON_FILE = PROJECT_ROOT / "assets" / "icon.ico"
 
 # RinUI 导入期就要把 HiDPI 配好，必须早于任何 QApplication 的创建。
 import RinUI  # noqa: F401
-from PySide6.QtCore import Q_ARG, QMetaObject, QObject, QStandardPaths, QTimer
+from PySide6.QtCore import QObject, QStandardPaths, QTimer, Signal
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QApplication
 from RinUI import RinUIWindow
@@ -216,6 +216,18 @@ def _install_bundled_font() -> None:
     logger.info("内置字体已加载：%s（%d 个字重文件，正文 weight=380）", family, loaded)
 
 
+class TrayMenuBridge(QObject):
+    """把 Python 侧的托盘右键事件送进 QML 引擎。
+
+    以前用 ``QMetaObject.invokeMethod`` 直接调 QML 里定义的 JS 函数，但 QML
+    松类型参数的签名是 ``QVariant``，``Q_ARG(int, …)`` 匹配不上，调用会**静默
+    失败**（返回值没检查，所以连日志都没有），表现就是「右键点托盘什么都不发生」。
+    信号没有类型匹配问题：QML 侧一个 ``Connections`` 就能接住。
+    """
+
+    showMenu = Signal(int, int)
+
+
 class Launcher:
     """Owns the windows plus the OS-level pieces (tray, hotkey, window flags)."""
 
@@ -239,6 +251,12 @@ class Launcher:
         # 小窗 region 已接过的屏幕：Win10 靠它把 DPI 变化接到重算上。
         self._dpi_screen = None
         self.tray = TrayIcon(ICON_FILE)
+        # 托盘右键 → QML 浮层。信号而不是 invokeMethod，理由见 TrayMenuBridge。
+        self.tray_bridge = TrayMenuBridge()
+        # 退出摘要只写一次（quit() 会被调用两次）。
+        self._quit_logged = False
+        # 只在小窗第一次显示时记一条启动分段，之后每次 show 都记没有意义。
+        self._compact_shown_once = False
         self.hotkey = GlobalHotkey()
         # 系统控制（音量 / Wi-Fi / 移动热点），小窗底部那排卡片用。
         self.system_controls = SystemControls()
@@ -447,12 +465,27 @@ class Launcher:
             logger.error("QML entry point is missing: %s", entry)
             return None
 
-        window = RinUIWindow(shared_engine=False)
+        # 共享引擎：三个窗口复用同一个 QQmlApplicationEngine，组件解析结果与
+        # RinUI 单例（Theme / Utils）被缓存下来。本机 offscreen 实测依次创建
+        # 小窗 / 编辑 / 设置的总耗时从 3696 ms 降到 1449 ms，编辑窗口单独看
+        # 从 2334 ms 降到 840 ms —— 「首次打开设置或启动台编辑界面卡顿」
+        # 主要就是这里。
+        #
+        # 代价：Theme / Utils 从「每个窗口一份」变成「全局一份」。这两个单例
+        # 承载的本来就是全局设置（主题、强调色），各窗口里的 applyAccentColor()
+        # / applyThemeSetting() 写的也是同一份值，共享反而消掉了「某个窗口
+        # 没跟上主题」这类不一致。
+        window = RinUIWindow(shared_engine=True)
         context = window.engine.rootContext()
         context.setContextProperty("ConfigManager", self.config_manager)
         context.setContextProperty("KeyRecorder", self.key_recorder)
         context.setContextProperty("SystemControls", self.system_controls)
         context.setContextProperty("UpdateManager", self.update_manager)
+        context.setContextProperty("TrayBridge", self.tray_bridge)
+        # QML 侧少数几处要按系统代际分流（Win10 没有系统材质与系统圆角）。
+        # 用 context property 而不是往 ConfigManager 上加属性：后者是配置门面，
+        # 不该混进系统能力探测，而且 getRuntimeInfo() 会触发一次 WMI 查询。
+        context.setContextProperty("IsWin11", bool(is_win11()))
         window.load(entry)
 
         if window.root_window is None:
@@ -488,6 +521,9 @@ class Launcher:
         effects.apply_no_focus_tool_window(root)
         effects.apply_bottom_layer(root)
         effects.apply_win11_round_corners(root)
+        # QML 侧要知道自己在哪一代系统上：Win10 没有系统圆角也没有系统材质，
+        # 卡片必须自己铺满不透明底色，透明度设置也得禁掉。
+        root.setProperty("win11", bool(is_win11()))
         self.apply_backdrop(window)
         # Win10 的 Acrylic 画在整个矩形窗口上，必须用 region 把圆角外裁掉。
         # 尺寸 / 形态 / DPI 变化后半径都会变，统一在这些信号里重设。
@@ -537,12 +573,21 @@ class Launcher:
         if not region_ok:
             logger.warning("SetWindowRgn failed; compact window goes opaque")
         # Win10 的 Acrylic 由 DWM 单独合成，**不遵守窗口 region**：region 裁掉的
-        # 只是内容层，材质层仍然是矩形，四角照样露出直角色块 —— 这就是「Win10
-        # 上方角」的根因。圆角优先，无论 region 成败都把材质降级成不透明，让
-        # QML 卡片自己的 radius 成为唯一的圆角来源。Win11 走 DWM 圆角，不进这里。
+        # 只是内容层，材质层仍然是矩形，四角照样露出直角色块。圆角优先，无论
+        # region 成败都把材质降级成不透明，让 QML 卡片自己的 radius 成为唯一的
+        # 圆角来源。Win11 走 DWM 圆角，不进这里。
         effects.apply_backdrop(root, BackdropEffect.None_.value, dark)
         root.setProperty("backdropActive", False)
-        logger.debug("Compact region applied (opaque): %s ok=%s", geometry, region_ok)
+        # 光裁客户区还不够：DWM 仍会给顶层窗口画一圈非客户区边框，那圈边框不受
+        # SetWindowRgn 影响，浅色主题下就是「圆角外一圈方角白底」。
+        # DWMWA_BORDER_COLOR 只在 Win11 有，Win10 只能关掉非客户区渲染。
+        frame_ok = effects.disable_dwm_frame(root)
+        if not frame_ok:
+            logger.debug(
+                "DWM frame removal unavailable; a 1px border may remain visible")
+        logger.debug(
+            "Compact region applied (opaque): %s region=%s frame=%s",
+            geometry, region_ok, frame_ok)
 
     def _attach_region_screen(self, root: QObject) -> None:
         """把当前屏幕的 DPI 变化接到 region 重算上（只连一次，换屏时换连接）。"""
@@ -625,6 +670,10 @@ class Launcher:
         root.setProperty("primaryHeight", rect.height())
 
     def create_editor_window(self) -> bool:
+        # 幂等：预热与用户点击可能撞在一起，重复创建会把手里的引用换掉、
+        # 旧窗口泄漏，而且用户看到的是「点了两次才出来」。
+        if self.editor is not None:
+            return True
         window = self._create_window(EDITOR_ENTRY)
         if window is None:
             return False
@@ -634,7 +683,30 @@ class Launcher:
         self.apply_backdrop(window)
         return True
 
+    def prewarm_editor_window(self) -> None:
+        """启动后预热编辑窗口（失败只记日志，不弹托盘气泡）。"""
+        if self.editor is not None:
+            return
+        logging_setup.mark_phase("prewarm-editor:start")
+        if not self.create_editor_window():
+            logger.warning("启动预热：编辑窗口创建失败，首次打开会更慢")
+            return
+        logging_setup.mark_phase("prewarm-editor:done")
+
+    def prewarm_settings_window(self) -> None:
+        """启动后预热设置窗口（失败只记日志，不弹托盘气泡）。"""
+        if self.settings is not None:
+            return
+        logging_setup.mark_phase("prewarm-settings:start")
+        if not self.create_settings_window():
+            logger.warning("启动预热：设置窗口创建失败，首次打开会更慢")
+            return
+        logging_setup.mark_phase("prewarm-settings:done")
+
     def create_settings_window(self) -> bool:
+        # 同 create_editor_window：预热和用户点击共用这条路径，必须幂等。
+        if self.settings is not None:
+            return True
         window = self._create_window(SETTINGS_ENTRY)
         if window is None:
             return False
@@ -735,14 +807,21 @@ class Launcher:
     def _window_backdrop(self, window: RinUIWindow | None) -> str:
         """每个窗口用哪种材质，看窗口角色，不看设置。
 
-        * 启动台 → Acrylic：它是置底、不激活的桌面挂件，云母在非激活窗口上
+        * Win11 启动台 → Acrylic：它是置底、不激活的桌面挂件，云母在非激活窗口上
           会被合成成一块实色，只有亚克力能把壁纸真正透出来。
-        * 其它窗口（设置 / OOBE / 编辑 / 恢复）→ 经典云母。
+        * Win11 其它窗口（设置 / OOBE / 编辑 / 恢复）→ 经典云母。
+        * Win10 → 一律不铺材质。
         """
-        if window is self.compact:
-            return BackdropEffect.Acrylic.value
+        # 顺序很关键：``not is_win11()`` 必须排在 compact 分支**前面**。
+        # 排在后面时，show_compact() 的调用链是
+        #   _update_compact_region()  → 材质降级成 None_、backdropActive=False
+        #   _settle_backdrop()        → apply_backdrop() 又把 Acrylic 铺回去
+        # 于是每次显示小窗都自我推翻一次，1.2.10 的「Win10 放弃材质换圆角」
+        # 在真机上等于没生效 —— 用户看到的仍是圆角卡片下面垫着一块方角材质。
         if not is_win11():
             return BackdropEffect.None_.value
+        if window is self.compact:
+            return BackdropEffect.Acrylic.value
         return BACKDROP_EFFECT.value
 
     def apply_backdrop(self, target: RinUIWindow | None = None) -> None:
@@ -791,6 +870,7 @@ class Launcher:
         if enabled:
             if self.tray.start():
                 self._wire_tray()
+                logger.info("Tray diagnostics: %s", self.tray.diagnostics())
         else:
             self.tray.stop()
 
@@ -821,6 +901,9 @@ class Launcher:
         effects.apply_bottom_layer(root)
         # 置底之后再补亚克力：材质属性在窗口可见前设会被 DWM 丢掉。
         self._settle_backdrop(self.compact)
+        if not self._compact_shown_once:
+            self._compact_shown_once = True
+            logging_setup.mark_phase("compact-window-visible")
 
     def hide_compact(self) -> None:
         if self.compact is not None and self.compact.root_window is not None:
@@ -891,13 +974,14 @@ class Launcher:
 
         原生 QMenu 在 Windows 上是方角系统窗口，做不出启动台那套圆角与
         间距，所以菜单项与样式全部由 QML 的 ``CompactMenuWindow`` 负责。
+        走信号不走 ``invokeMethod``：QML 函数的松类型参数是 QVariant，
+        ``Q_ARG(int, …)`` 匹配失败时调用会静默什么都不做。
         """
         if self.compact is None or self.compact.root_window is None:
             logger.warning("托盘菜单需要小窗引擎，但小窗尚未创建")
             return
-        QMetaObject.invokeMethod(
-            self.compact.root_window, "showTrayMenu",
-            Q_ARG(int, int(x)), Q_ARG(int, int(y)))
+        logger.debug("Forwarding tray context menu to QML at (%d, %d)", x, y)
+        self.tray_bridge.showMenu.emit(int(x), int(y))
 
     def enter_recovery_mode(self) -> None:
         """重启到独立的恢复进程。
@@ -965,6 +1049,11 @@ class Launcher:
         self.system_controls.stop()
         self.update_manager.stop()
         self.config_manager.stopWatching()
+        # quit() 会被「关掉最后一个窗口」和 run() 的 finally 各调一次，
+        # 摘要只写一遍，否则日志尾部会出现两条一样的统计。
+        if not self._quit_logged:
+            self._quit_logged = True
+            logger.info("%s", logging_setup.summary())
         self.app.quit()
 
     def run(self) -> int:
@@ -990,6 +1079,13 @@ class Launcher:
             QTimer.singleShot(1200, self.config_manager.startWatching)
             QTimer.singleShot(4000, self.config_manager._start_startup_prefetch)
             QTimer.singleShot(5000, self._auto_check_updates)
+            # 编辑 / 设置窗口现在共享 QML 引擎，但首次创建仍要走一遍实例化
+            # （本机 offscreen 实测：编辑 840 ms、设置 310 ms）。首帧之后错开
+            # 建好再 hide()，用户点「设置」时就只剩 show()。
+            # 时间点分开是刻意的：两者放在同一个事件循环轮次里会各卡一次主线程；
+            # 挪到 10 s 之后，避开启动阶段那串本来就排着的一次性任务。
+            QTimer.singleShot(10000, self.prewarm_editor_window)
+            QTimer.singleShot(14000, self.prewarm_settings_window)
             QTimer.singleShot(12000, self._check_startup_mismatch)
 
         try:
@@ -1061,7 +1157,11 @@ def main() -> int:
 
     launcher = Launcher(app)
     _setup_logging(launcher.config_manager)
+    # Launcher 的构造（读配置、QFileIconProvider、更新器、系统控制）是最重的
+    # 一段同步工作，它的耗时到这一步才落得进日志。
+    logging_setup.mark_phase("launcher-ready")
     _install_bundled_font()
+    logging_setup.mark_phase("bundled-font-loaded")
     _log_runtime_info()
     _install_qml_logging()
     launcher.log_startup_notes()
@@ -1073,6 +1173,7 @@ def main() -> int:
     if not recovery_mode:
         if not launcher.create_compact_window():
             return 1
+        logging_setup.mark_phase("compact-window-created")
         launcher.start_single_instance_server()
         launcher.hotkey.activated.connect(launcher.toggle_compact)
     code = launcher.run()

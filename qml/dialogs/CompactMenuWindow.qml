@@ -76,7 +76,14 @@ Window {
     // 不透明窗口底色：即使 QML 背景矩形因为主题切换丢了一帧，窗口也不会
     // 变成整块透明。圆角由 Win10 的窗口 region / Win11 的 DWM 负责裁。
     color: surfaceColor
-    flags: Qt.Popup | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
+    // 用 Tool 而不是 Popup：Popup 类型的窗口一旦失去 active 就会自动关闭，
+    // 而托盘右键时前台窗口是别人的，requestActivate() 不一定成功 —— 表现就是
+    // 菜单闪一下立刻消失。Tool 是普通顶层窗口，关闭时机完全由下面控制。
+    flags: Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
+
+    // show() 那一帧 active 还是 false，立刻按「失焦」处理会把自己关掉。
+    // 弹出后 150 ms 内不理会失焦；这段窗口期之后才认为「点别处了」。
+    property bool closeOnBlur: false
 
     function measure(list) {
         var total = menuWindow.pad * 2
@@ -89,6 +96,10 @@ Window {
 
     // 屏幕坐标；优先放在锚点上方，放不下翻到下方，再按可用区域夹紧。
     function openAt(screenX, screenY, list, area) {
+        if (visible) {
+            closeMenu()
+            return
+        }
         closeMenu()
         items = list
         screenArea = area
@@ -104,13 +115,16 @@ Window {
         }
         x = Math.min(Math.max(xPos, minX), Math.max(minX, maxX))
         y = Math.min(Math.max(yPos, minY), Math.max(minY, maxY))
-        show()
-        requestActivate()
-        raise()
+        present()
     }
 
     // 右键菜单：贴着鼠标出现，空间不够时向左 / 向上翻，不允许跑到屏幕外。
     function openAtCursor(screenX, screenY, list, area) {
+        // 再按一次右键就收起，不用跑到别处点一下才能关。
+        if (visible) {
+            closeMenu()
+            return
+        }
         closeMenu()
         items = list
         screenArea = area
@@ -129,12 +143,20 @@ Window {
         }
         x = Math.min(Math.max(xPos, minX), Math.max(minX, maxX))
         y = Math.min(Math.max(yPos, minY), Math.max(minY, maxY))
+        present()
+    }
+
+    function present() {
         show()
         requestActivate()
         raise()
+        closeOnBlur = false
+        blurGuard.restart()
     }
 
     function closeMenu() {
+        blurGuard.stop()
+        closeOnBlur = false
         visible = false
         // 菜单项里存着捕获 slot 的 JS 闭包；关掉后清空，避免长期持有配置对象。
         items = []
@@ -148,9 +170,16 @@ Window {
         }
     }
 
-    // 窗口失焦（点别处）就收起。
+    Timer {
+        id: blurGuard
+        interval: 150
+        repeat: false
+        onTriggered: menuWindow.closeOnBlur = true
+    }
+
+    // 窗口失焦（点别处）就收起；弹出瞬间的失焦由 blurGuard 挡掉。
     onActiveChanged: {
-        if (!active) {
+        if (!active && closeOnBlur) {
             closeMenu()
         }
     }
