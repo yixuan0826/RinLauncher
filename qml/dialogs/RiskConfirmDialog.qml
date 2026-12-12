@@ -50,10 +50,6 @@ Window {
         input.forceActiveFocus()
     }
 
-    function close() {
-        hide()
-    }
-
     function accept() {
         if (!matches) {
             return
@@ -143,8 +139,23 @@ Window {
                 ? Theme.currentTheme.colors.primaryColor
                 : Theme.currentTheme.colors.cardBorderColor
 
+            // TextInput 没有 placeholderText（那是 TextField 的属性），
+            // 这里用独立 Text 占位，不引进 TextField —— 免得和 RinUI 的同名类型撞车。
+            Text {
+                objectName: "riskPhrasePlaceholder"
+                anchors.left: parent.left
+                anchors.leftMargin: 12
+                anchors.verticalCenter: parent.verticalCenter
+                visible: input.text.length === 0
+                color: Theme.currentTheme.colors.textSecondaryColor
+                opacity: 0.65
+                font.pixelSize: Theme.currentTheme.typography.bodySize
+                text: qsTr("在这里逐字输入确认短语")
+            }
+
             TextInput {
                 id: input
+                objectName: "riskPhraseInput"
                 anchors.fill: parent
                 anchors.leftMargin: 10
                 anchors.rightMargin: 10
@@ -153,7 +164,6 @@ Window {
                 clip: true
                 color: Theme.currentTheme.colors.textColor
                 font.pixelSize: Theme.currentTheme.typography.bodySize
-                placeholderText: qsTr("在这里逐字输入确认短语")
                 onAccepted: riskDialog.accept()
             }
         }

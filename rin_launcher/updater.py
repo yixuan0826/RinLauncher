@@ -208,7 +208,10 @@ class UpdateManager(QObject):
 
     @Property(str, notify=changed)
     def latestVersion(self) -> str:
-        """列表里最新的版本号（不代表一定比当前新）。"""
+        """可更新到的最新版本号；列表里没有比当前新的版本时为空串。
+
+        空串让 QML 顶部显示「—」而不是一个更旧的版本号 —— 后者会被读成降级提示。
+        """
         return self._latest_version
 
     @Property(str, notify=changed)
@@ -549,15 +552,19 @@ class UpdateManager(QObject):
             self.changed.emit()
             return
 
-        self._latest_version = str(self._releases[0].get("version") or "")
-        # 默认选中「比当前新的最新一个」；没有更新的就选最新那个（选旧版就是回滚）。
-        default_index = next(
+        current = version_tuple(APP_VERSION)
+        upgrade_index = next(
             (index for index, item in enumerate(self._releases)
-             if version_tuple(str(item.get("version") or ""))
-             > version_tuple(APP_VERSION)),
-            0,
+             if version_tuple(str(item.get("version") or "")) > current),
+            -1,
         )
-        self._select(default_index, announce=False)
+        # 顶部「最新版本」只在确实存在可更新版本时有值。直接取列表第一条会在
+        # 「已是最新版本」旁边摆一个更旧的版本号，看起来像在提示降级。
+        self._latest_version = (
+            str(self._releases[upgrade_index].get("version") or "")
+            if upgrade_index >= 0 else "")
+        # 默认选中「比当前新的最新一个」；没有更新的就选最新那个（选旧版就是回滚）。
+        self._select(upgrade_index if upgrade_index >= 0 else 0, announce=False)
         self._select_rollback(0 if self._rollback_items() else -1)
 
         # 自动检查只提醒、不下载；通道决定提醒哪个版本。

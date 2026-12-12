@@ -308,13 +308,15 @@ Item {
                         }
                     }
                     Button {
-                        text: qsTr("修复安装（回滚）")
+                        text: qsTr("修复安装")
                         icon.name: "ic_fluent_arrow_reset_20_regular"
                         enabled: pageRoot.updater ? pageRoot.updater.canRepair : false
                         onClicked: {
                             if (!pageRoot.updater) return
+                            // 修复走安装目录里那份 repair.zip，已经不再有 backup-* 备份目录，
+                            // 文案别再提「更新前备份」。
                             pageRoot.page.openConfirm(
-                                qsTr("退出程序并用更新前备份覆盖当前程序文件？data 目录不会被改动。"),
+                                qsTr("退出程序并从 repair.zip 恢复程序文件？data 目录不会被改动。"),
                                 function () { pageRoot.updater.repairInstallation() })
                         }
                     }
