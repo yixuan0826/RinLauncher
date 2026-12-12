@@ -3,12 +3,21 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
+import zipfile
 from pathlib import Path
 
 import pytest
 
 from rin_launcher.config_manager import ConfigManager
-from rin_launcher.updater import MANIFEST_NAME, UPDATE_MARKER, UpdateManager, _sha256_file
+from rin_launcher.updater import (
+    MANIFEST_NAME,
+    REPAIR_ARCHIVE,
+    UPDATE_MARKER,
+    UpdateManager,
+    _sha256_file,
+)
 
 
 @pytest.fixture
@@ -77,13 +86,14 @@ def test_interrupted_marker_exposes_repair(manager_factory, tmp_path: Path):
     config_dir = tmp_path / "config"
     updates = config_dir / "updates"
     updates.mkdir(parents=True)
-    backup = tmp_path / "install" / "backup-20261114"
-    backup.mkdir(parents=True)
-    (backup / "RinLauncher.exe").write_bytes(b"old")
+    install = tmp_path / "install"
+    install.mkdir(parents=True)
+    # 修复包是安装目录里唯一一份 repair.zip，不再有 backup-* 目录。
+    (install / REPAIR_ARCHIVE).write_bytes(b"zip")
     (updates / UPDATE_MARKER).write_text(
-        json.dumps({"stage": "backup", "backup": str(backup)}), encoding="utf-8")
+        json.dumps({"stage": "backup"}), encoding="utf-8")
 
-    manager = manager_factory(config_dir, backup.parent)
+    manager = manager_factory(config_dir, install)
     assert manager.canRepair is True
     assert manager.state == "error"
     assert "中断" in manager.message
@@ -96,7 +106,6 @@ def test_completed_marker_is_cleared(manager_factory, tmp_path: Path):
     updates.mkdir(parents=True)
     marker = updates / UPDATE_MARKER
     marker.write_text(json.dumps({"stage": "copied"}), encoding="utf-8")
-    (tmp_path / "install" / "backup-1").mkdir(parents=True)
 
     manager = manager_factory(config_dir, tmp_path / "install")
     assert not marker.exists()
@@ -150,3 +159,96 @@ def test_verify_progress_reports_totals(manager_factory, tmp_path: Path):
     assert seen
     assert seen[0][0] == 0
     assert seen[-1][0] == seen[-1][1] > 0
+
+
+# ----------------------------------------------------------------------
+# repair.zip 修复机制（W3c）
+# ----------------------------------------------------------------------
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def test_repair_ps1_is_ascii_only_and_uses_repair_zip():
+    """Windows PowerShell 5.1 无 BOM 解析：脚本必须 ASCII-only。"""
+    text = (ROOT / "scripts" / "repair.ps1").read_text(encoding="utf-8")
+    text.encode("ascii")
+    assert "repair.zip" in text
+    assert "restore-tmp" in text
+    # backup-* 那套已经下线。
+    assert "backup-" not in text
+
+
+def test_repair_wrapper_calls_repair_script():
+    """updater 拉起的是安装目录的 repair.ps1，而不是旧的 restore-backup.ps1。"""
+    script = UpdateManager._repair_wrapper_script()
+    script.encode("ascii")
+    assert "repair.ps1" in script
+    assert "'-Restore'" in script or "-Restore" in script
+    assert "-Force" in script
+    assert "backup" not in script
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="PowerShell 修复脚本只在 Windows 可用")
+def test_repair_restore_overwrites_from_repair_zip(tmp_path: Path):
+    target = tmp_path / "install"
+    target.mkdir()
+    (target / "data").mkdir()
+    (target / "data" / "user.txt").write_text("keep", encoding="ascii")
+    (target / "RinLauncher.exe").write_bytes(b"broken")
+    (target / "extra.txt").write_text("old", encoding="ascii")
+    (target / "repair.ps1").write_text("# placeholder", encoding="ascii")
+
+    payload = tmp_path / "payload"
+    payload.mkdir()
+    (payload / "RinLauncher.exe").write_bytes(b"fixed")
+    (payload / "extra.txt").write_text("new", encoding="ascii")
+    (payload / "repair.ps1").write_text("# new script", encoding="ascii")
+    with zipfile.ZipFile(target / "repair.zip", "w") as bundle:
+        bundle.write(payload / "RinLauncher.exe", "RinLauncher.exe")
+        bundle.write(payload / "extra.txt", "extra.txt")
+        bundle.write(payload / "repair.ps1", "repair.ps1")
+
+    result = subprocess.run(
+        ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
+         "-File", str(ROOT / "scripts" / "repair.ps1"),
+         "-Target", str(target), "-Restore", "-Force"],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+        timeout=120, check=False)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (target / "RinLauncher.exe").read_bytes() == b"fixed"
+    assert (target / "extra.txt").read_text(encoding="ascii") == "new"
+    # data/ 与 repair.zip 原位保留；repair.ps1 正在运行，不被覆盖。
+    assert (target / "data" / "user.txt").read_text(encoding="ascii") == "keep"
+    assert (target / "repair.zip").is_file()
+    assert (target / "repair.ps1").read_text(encoding="ascii") == "# placeholder"
+    # 临时解包目录清理干净。
+    assert not (target / "updates" / "restore-tmp").exists()
+
+
+def test_build_zip_excludes_runtime_repair_zip(tmp_path: Path):
+    """repair.zip 是运行时产物，发布包不能带；否则每次升级都会覆盖用户的修复包。"""
+    from scripts.build_zip import build
+
+    payload = tmp_path / "payload"
+    payload.mkdir()
+    (payload / "RinLauncher.exe").write_bytes(b"exe")
+    (payload / "repair.zip").write_bytes(b"stale")
+    output = tmp_path / "RinLauncher.zip"
+    build(payload, output)
+
+    with zipfile.ZipFile(output) as archive:
+        names = set(archive.namelist())
+    assert names == {"RinLauncher.exe"}
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="PowerShell 修复脚本只在 Windows 可用")
+def test_repair_restore_without_repair_zip_fails(tmp_path: Path):
+    target = tmp_path / "install"
+    target.mkdir()
+    result = subprocess.run(
+        ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
+         "-File", str(ROOT / "scripts" / "repair.ps1"),
+         "-Target", str(target), "-Restore", "-Force"],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+        timeout=120, check=False)
+    assert result.returncode != 0

@@ -88,6 +88,61 @@ def _runner() -> str:
     return f"GitHub Actions {image}" if image else "local"
 
 
+#: GitHub Actions 的 ``ImageOS`` → 构建机系统的人类可读名（覆盖当前用到的三种）。
+IMAGE_OS_NAMES = {
+    "win22": "Microsoft Windows Server 2022 Datacenter",
+    "win19": "Microsoft Windows Server 2019 Datacenter",
+    "win25": "Microsoft Windows Server 2025 Datacenter",
+}
+
+_CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
+def _ci_environment() -> bool:
+    """是否在 CI 里构建；``ImageOS`` / ``RUNNER_OS`` 只在 Actions 里出现。"""
+    return (
+        os.environ.get("GITHUB_ACTIONS", "").strip().lower() == "true"
+        or bool(os.environ.get("ImageOS", "").strip())
+        or bool(os.environ.get("RUNNER_OS", "").strip())
+    )
+
+
+def _windows_caption() -> str:
+    """本机 ``Win32_OperatingSystem.Caption``（例如「Microsoft Windows 11 教育版」）。
+
+    本脚本要能独立跑（CI / 本地都能直接 ``python scripts/build_manifest.py``），
+    所以不能 import ``rin_launcher.build_info``，这里内联同一段 PowerShell。
+    中文 Caption 在默认代码页下会乱码，先把控制台输出编码钉成 UTF-8 再解码。
+    """
+    if sys.platform != "win32":
+        return ""
+    script = (
+        "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; "
+        "(Get-CimInstance Win32_OperatingSystem).Caption"
+    )
+    try:
+        completed = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+            capture_output=True,
+            timeout=15,
+            check=False,
+            creationflags=_CREATE_NO_WINDOW,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    if completed.returncode != 0:
+        return ""
+    return completed.stdout.decode("utf-8", errors="replace").strip()
+
+
+def _build_os() -> str:
+    """构建机的系统名：CI 按镜像映射，本地取 Windows Caption，取不到给占位符。"""
+    if _ci_environment():
+        mapped = IMAGE_OS_NAMES.get(os.environ.get("ImageOS", "").strip().lower())
+        return mapped or platform.platform()
+    return _windows_caption() or UNKNOWN
+
+
 def _ci_run_url() -> str:
     server = os.environ.get("GITHUB_SERVER_URL", "").strip().rstrip("/")
     repo = os.environ.get("GITHUB_REPOSITORY", "").strip()
@@ -121,11 +176,24 @@ def _upx_packed(exe: Path) -> bool:
     return False
 
 
+def _git_dirty() -> bool:
+    """工作区是否有未提交改动。
+
+    CI 上是干净的；本地打包时经常带着改动构建，那时 commit 只记 HEAD 会让人
+    以为这份产物就是那个提交的内容，所以额外标一个 ``-dirty``。
+    """
+    return bool(_git("status", "--porcelain"))
+
+
 def collect_build(root: Path, version: str = "") -> dict[str, str]:
     """采集本次构建的元数据；CI 读环境变量，本地用 git 与当前解释器兜底。"""
     resolved = version or read_version()
     sha = os.environ.get("GITHUB_SHA", "").strip()
     timestamp = dt.datetime.now(dt.UTC).replace(microsecond=0)
+    # CI 用 GITHUB_SHA（跟 tag 对得上）；本地取 HEAD，带未提交改动时标 -dirty。
+    commit = sha[:7] if sha else _git("rev-parse", "--short=7", "HEAD")
+    if commit and not sha and _git_dirty():
+        commit = f"{commit}-dirty"
     return {
         "version": resolved,
         "fileVersion": numeric_version(resolved),
@@ -134,10 +202,11 @@ def collect_build(root: Path, version: str = "") -> dict[str, str]:
         "buildType": "ci" if os.environ.get("GITHUB_ACTIONS", "").lower() == "true" else "local",
         "branch": os.environ.get("GITHUB_REF_NAME", "").strip()
         or _git("rev-parse", "--abbrev-ref", "HEAD"),
-        "commit": sha[:7] if sha else _git("rev-parse", "--short=7", "HEAD"),
+        "commit": commit,
         "commitAuthor": _git("log", "-1", "--format=%an"),
         "buildTime": timestamp.isoformat().replace("+00:00", "Z"),
         "runner": _runner(),
+        "buildOs": _build_os(),
         "python": platform.python_version(),
         "pyside6": _package_version("PySide6"),
         "nuitka": _package_version("nuitka"),

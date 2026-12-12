@@ -12,9 +12,13 @@ param(
 #   repair.ps1 -Check
 #       Verify install-manifest.json (missing / hash mismatch).
 #   repair.ps1 -Restore
-#       Copy the newest backup-* directory over the install, keeping data/.
+#       Reinstall program files from repair.zip in the install directory.
+#       data/ is always kept; repair.zip itself is kept for the next repair.
 #   repair.ps1 -Restore -Force
 #       Same, but does not ask for confirmation.
+#
+# -Restore must work when RinLauncher cannot start at all: it only needs this
+# script, repair.zip and the install directory.
 
 $ErrorActionPreference = 'Stop'
 $Target = (Resolve-Path -LiteralPath $Target).Path
@@ -68,21 +72,12 @@ function Test-Install {
   return 0
 }
 
-function Get-LatestBackup {
-  $backups = Get-ChildItem -LiteralPath $Target -Directory -Force |
-    Where-Object { $_.Name -like 'backup-*' } |
-    Sort-Object LastWriteTime -Descending
-  if (-not $backups) { return $null }
-  return $backups[0].FullName
-}
-
-function Restore-Backup {
-  $backup = Get-LatestBackup
-  if (-not $backup) {
-    Write-Line "no backup-* directory found under $Target"
+function Restore-RepairArchive {
+  $archive = Join-Path $Target 'repair.zip'
+  if (-not (Test-Path -LiteralPath $archive)) {
+    Write-Line "repair.zip not found: $archive"
     return 2
   }
-  Write-Line "restoring from $backup"
   if (-not $Force) {
     $answer = Read-Host "This overwrites program files (data/ is kept). Continue? [y/N]"
     if ($answer -notin @('y', 'Y', 'yes', 'YES')) {
@@ -90,16 +85,57 @@ function Restore-Backup {
       return 3
     }
   }
-  Get-ChildItem -LiteralPath $backup -Force | ForEach-Object {
+  # Unpack into a temporary directory that is excluded from the wipe below.
+  $restoreRoot = Join-Path $Target 'updates'
+  $restoreTmp = Join-Path $restoreRoot 'restore-tmp'
+  if (Test-Path -LiteralPath $restoreTmp) {
+    Remove-Item -LiteralPath $restoreTmp -Recurse -Force -ErrorAction Stop
+  }
+  # Expand-Archive on Windows PowerShell 5.1 can pick a .NET Core-only
+  # ExtractToDirectory overload and fail; call the 2-argument .NET Framework
+  # API directly instead. The destination must not exist yet.
+  try {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [System.IO.Compression.ZipFile]::ExtractToDirectory($archive, $restoreTmp)
+  } catch {
+    Write-Line ('extract failed: ' + $_.Exception.Message)
+    return 4
+  }
+  $exe = Get-ChildItem -LiteralPath $restoreTmp -Filter 'RinLauncher.exe' -File -Recurse |
+    Select-Object -First 1
+  if (-not $exe) {
+    Write-Line 'repair.zip has no RinLauncher.exe'
+    return 5
+  }
+  $payload = $exe.Directory.FullName
+  Write-Line "restoring from $archive (payload: $payload)"
+  # Keep data/ (user config), repair.ps1 (this script is in use) and
+  # repair.zip (otherwise the next repair has nothing to use). "updates" is
+  # kept only because the unpacked payload lives there right now.
+  $keep = @('data', 'repair.ps1', 'repair.zip', 'updates')
+  Get-ChildItem -LiteralPath $Target -Force | Where-Object {
+    $keep -notcontains $_.Name
+  } | ForEach-Object {
+    Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction Stop
+  }
+  # Copy the payload over the install; never overwrite data/ or this script.
+  $skip = @('data', 'repair.ps1', 'repair.zip', 'updates')
+  Get-ChildItem -LiteralPath $payload -Force | Where-Object {
+    $skip -notcontains $_.Name
+  } | ForEach-Object {
     Copy-Item -LiteralPath $_.FullName -Destination $Target -Recurse -Force -ErrorAction Stop
   }
-  Remove-Item -LiteralPath (Join-Path $Target 'updates\update-in-progress.json') `
+  # Clear the interrupted-update marker left in the data directory.
+  Remove-Item -LiteralPath (Join-Path $Target 'data\updates\update-in-progress.json') `
     -Force -ErrorAction SilentlyContinue
+  # Drop the temporary extraction directory (and the empty staging root).
+  Remove-Item -LiteralPath $restoreTmp -Recurse -Force -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath $restoreRoot -Recurse -Force -ErrorAction SilentlyContinue
   Write-Line "restored; start RinLauncher.exe again"
   return 0
 }
 
 if ($Restore) {
-  exit (Restore-Backup)
+  exit (Restore-RepairArchive)
 }
 exit (Test-Install)

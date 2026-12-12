@@ -61,7 +61,10 @@ FluentWindowBase {
           icon: "ic_fluent_copy_20_regular", danger: false },
         { key: "temp", title: qsTr("清除临时文件"),
           description: qsTr("删除下载的更新包与解包残留"),
-          icon: "ic_fluent_broom_20_regular", danger: true }
+          icon: "ic_fluent_broom_20_regular", danger: true },
+        { key: "cleanup", title: qsTr("清理空间"),
+          description: qsTr("删除更新缓存、旧备份与缩略图"),
+          icon: "ic_fluent_delete_20_regular", danger: true }
     ]
 
     // 数据与版本。
@@ -151,6 +154,23 @@ FluentWindowBase {
         case "temp":
             confirmDialog.ask(qsTr("清除临时文件？下载中的更新包也会被删掉。"),
                               function () { ConfigManager.cleanTempFiles() })
+            break
+        case "cleanup":
+            var cleanupInfo = ConfigManager.autocleanScan()
+            if (!cleanupInfo.bytes) {
+                ConfigManager.notify(qsTr("没有可清理的文件"), "info")
+                return
+            }
+            confirmDialog.ask(
+                qsTr("清理将释放 %1 MB，会删除更新缓存、旧备份与缩略图，确定继续？")
+                    .arg((cleanupInfo.bytes / 1048576).toFixed(1)),
+                function () {
+                    var result = ConfigManager.autocleanRun(cleanupInfo.items)
+                    ConfigManager.notify(result.freed > 0
+                        ? qsTr("已清理 %1 MB").arg(
+                              (result.freed / 1048576).toFixed(1))
+                        : qsTr("没有可清理的文件"), "success")
+                })
             break
         case "restore":
             if (backups.length === 0) {

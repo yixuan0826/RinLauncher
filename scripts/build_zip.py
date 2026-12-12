@@ -23,6 +23,9 @@ EXCLUDED_FILES = {
     "channel.txt",
     "launcher.log",
     "update-in-progress.json",
+    # repair.zip 是运行时产物（安装脚本从 repair-next.zip 落进来）；
+    # 它只属于用户机器，不能跟着发布包走。
+    "repair.zip",
 }
 EXCLUDED_PREFIXES = ("backup-",)
 

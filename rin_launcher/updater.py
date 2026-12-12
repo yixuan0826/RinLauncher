@@ -36,8 +36,10 @@ from PySide6.QtCore import Property, QCoreApplication, QObject, QTimer, Signal, 
 from PySide6.QtWidgets import QFileDialog
 
 from rin_launcher import __version__ as APP_VERSION
-from rin_launcher import ecoqos, powershell, runtime
+from rin_launcher import atomic, cleanup, ecoqos, powershell, runtime
+from rin_launcher.app_mode import CHANNEL_VALUES
 from rin_launcher.config_manager import ConfigManager
+from rin_launcher.config_schema import AUTO_UPDATE_MODES
 from rin_launcher.updater_release import (
     API_ROOT,
     ASSET_NAME,
@@ -64,6 +66,19 @@ logger = logging.getLogger(__name__)
 
 MANIFEST_NAME = "install-manifest.json"
 UPDATE_MARKER = "update-in-progress.json"
+#: 「下载后下次启动安装」模式的待安装记录，落在数据目录的 updates/ 下。
+PENDING_INSTALL = "pending-install.json"
+#: 安装目录里保留的唯一一份修复包，由安装脚本从 repair-next.zip 移入。
+REPAIR_ARCHIVE = "repair.zip"
+#: 安装前先把这次用的 zip 复制到这里（数据目录一定可写）。
+REPAIR_NEXT = "repair-next.zip"
+#: 离线包安装的确认短语：用户必须手动逐字输入，一个字符都不能改。
+RISK_PHRASE = "我确认执行并自担风险"
+
+
+def matches_risk_phrase(text: str) -> bool:
+    """离线包安装确认：去掉首尾空白后精确相等，不做包含匹配。"""
+    return str(text or "").strip() == RISK_PHRASE
 
 
 def _sha256_file(path: Path) -> str:
@@ -72,6 +87,32 @@ def _sha256_file(path: Path) -> str:
         for chunk in iter(lambda: handle.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def pick_channel_release(items: list[dict[str, Any]],
+                          channel: str) -> dict[str, Any] | None:
+    """按更新通道语义挑「自动提醒」的候选 Release。
+
+    ``items`` 由 ``parse_releases`` 按版本号从新到旧排好：
+
+    * ``stable`` —— 只取 ``prerelease == false`` 的 release；
+    * ``prerelease`` —— 只取 ``prerelease == true`` 的 release（不含正式版）；
+    * ``all`` —— 不按 prerelease 过滤，按发布时间取最新。
+
+    没有匹配时返回 ``None``；未知通道按 ``stable`` 处理。
+    """
+    if channel == "all":
+        dated = [item for item in items
+                 if str(item.get("published") or "").strip()]
+        if dated:
+            return max(dated, key=lambda item: str(item.get("published") or ""))
+        return items[0] if items else None
+    want_prerelease = channel == "prerelease"
+    return next(
+        (item for item in items
+         if bool(item.get("prerelease")) == want_prerelease),
+        None,
+    )
 
 
 # Release 列表的解析与 Markdown 渲染在 updater_release.py；这里只留状态机。
@@ -123,8 +164,11 @@ class UpdateManager(QObject):
         self._checking = False
         self._check_done = 0
         self._check_total = 0
-        self._pending_backup: Path | None = None
         self._pending_repair_proc: Any = None
+        # 下载后待安装记录：只在本进程内缓存，落盘在 updates/pending-install.json。
+        self._pending: dict[str, Any] = {}
+        # 最近一次下载记录的 GitHub digest（写 pending 时一起存）。
+        self._download_digest = ""
 
         self._stateReady.connect(self._apply_state)
         self._releasesReady.connect(self._apply_releases)
@@ -135,9 +179,12 @@ class UpdateManager(QObject):
         self._verifyProgress.connect(self._apply_verify_progress)
         self._verifyReady.connect(self._apply_verify)
 
+        # pending 必须先读：启动清理会把 updates 里的旧 zip 删掉，得先护住待安装包。
+        self._pending = self._load_pending()
         self._cleanup_legacy()
         self._recover_interrupted_update()
         self._read_last_result()
+        self._schedule_startup_install()
 
     # ------------------------------------------------------------------
     # QML 属性
@@ -153,6 +200,11 @@ class UpdateManager(QObject):
     @Property(str, constant=True)
     def currentVersion(self) -> str:
         return APP_VERSION
+
+    @Property(str, constant=True)
+    def riskPhrase(self) -> str:
+        """离线包安装的确认短语（QML 弹窗用它校验输入）。"""
+        return RISK_PHRASE
 
     @Property(str, notify=changed)
     def latestVersion(self) -> str:
@@ -271,8 +323,8 @@ class UpdateManager(QObject):
 
     @Property(bool, notify=changed)
     def canRepair(self) -> bool:
-        """有中断标记且能找到更新前备份时，允许一键回滚修复。"""
-        return self._pending_backup is not None
+        """安装目录里有 repair.zip 时才允许一键修复（backup-* 已下线）。"""
+        return self._repair_archive().is_file()
 
     @Property(bool, notify=changed)
     def canInstall(self) -> bool:
@@ -300,11 +352,26 @@ class UpdateManager(QObject):
     @Property(str, notify=changed)
     def channel(self) -> str:
         channel = str(self._config.config["settings"].get("updateChannel", "stable"))
-        return channel if channel in ("stable", "prerelease") else "stable"
+        return channel if channel in CHANNEL_VALUES else "stable"
+
+    @Property(str, notify=changed)
+    def autoUpdateMode(self) -> str:
+        """自动更新四档：off / notify / download / install。"""
+        mode = str(self._config.config["settings"].get("autoUpdateMode", "notify"))
+        return mode if mode in AUTO_UPDATE_MODES else "notify"
 
     @Property(bool, notify=changed)
     def autoCheck(self) -> bool:
-        return bool(self._config.config["settings"].get("autoCheckUpdates", True))
+        """``main.py`` 仍用它判断启动时要不要检查；四档里只有 off 不检查。"""
+        return self.autoUpdateMode != "off"
+
+    @Property(str, notify=changed)
+    def pendingInstallVersion(self) -> str:
+        """已下载、等下次启动安装的版本号；没有待安装时是空串。"""
+        version = str(self._pending.get("version") or "")
+        if not version:
+            return ""
+        return version if Path(str(self._pending.get("archive") or "")).is_file() else ""
 
     @Property(str, notify=changed)
     def mirror(self) -> str:
@@ -329,8 +396,14 @@ class UpdateManager(QObject):
         self._reset()
         self.changed.emit()
 
+    @Slot(str)
+    def setAutoUpdateMode(self, mode: str) -> None:
+        self._config.setAutoUpdateMode(mode)
+        self.changed.emit()
+
     @Slot(bool)
     def setAutoCheck(self, enabled: bool) -> None:
+        """旧接口保留成薄包装：enabled → notify / off。"""
         self._config.setAutoCheckUpdates(enabled)
         self.changed.emit()
 
@@ -487,12 +560,8 @@ class UpdateManager(QObject):
         self._select(default_index, announce=False)
         self._select_rollback(0 if self._rollback_items() else -1)
 
-        # 自动检查只提醒、不下载；通道决定「预发布要不要提醒」。
-        candidate = next(
-            (item for item in self._releases
-             if self.channel == "prerelease" or not item.get("prerelease")),
-            None,
-        )
+        # 自动检查只提醒、不下载；通道决定提醒哪个版本。
+        candidate = pick_channel_release(self._releases, self.channel)
         newer = (candidate is not None and version_tuple(
             str(candidate.get("version") or "")) > version_tuple(APP_VERSION))
         if newer:
@@ -595,6 +664,7 @@ class UpdateManager(QObject):
     # 下载
     # ------------------------------------------------------------------
     def _apply_download_start(self, download_url: str, version: str, digest: str) -> None:
+        self._download_digest = str(digest or "")
         self._progress = 0.0
         self._last_error = ""
         self._state = STATE_DOWNLOADING
@@ -661,10 +731,28 @@ class UpdateManager(QObject):
             self._downloaded_version = version
             self._state = STATE_READY
             suffix = "已校验" if verified else "未提供校验值"
-            self._message = f"v{version} 已下载（{suffix}），点「安装」退出并替换"
+            mode = self.autoUpdateMode
+            if mode == "download":
+                archive = self._archive_path(version)
+                saved = self._save_pending(version, archive, self._download_digest)
+            else:
+                saved = False
+            if mode == "download":
+                self._message = (
+                    f"v{version} 已下载（{suffix}），下次启动时安装"
+                    if saved else
+                    f"v{version} 已下载（{suffix}），但待安装记录没写成功，请点「安装」")
+            elif mode == "install":
+                self._message = f"v{version} 已下载（{suffix}），正在安装…"
+            else:
+                self._message = f"v{version} 已下载（{suffix}），点「安装」退出并替换"
             self._progress = 1.0
             self.changed.emit()
-            self.notify.emit(f"v{version} 已下载，可在更新页安装", "success")
+            hints = {"download": "下次启动时自动安装",
+                     "install": "正在安装"}.get(mode, "可在更新页安装")
+            self.notify.emit(f"v{version} 已下载，{hints}", "success")
+            if mode == "install":
+                self.installUpdate()
         else:
             self._state = STATE_ERROR
             self._last_error = detail
@@ -688,6 +776,32 @@ class UpdateManager(QObject):
             return
         self._install_archive(archive)
 
+    @Slot(result=str)
+    def chooseUpdateArchive(self) -> str:
+        """选一个本地 zip 并返回路径；取消时返回空串。
+
+        安装动作拆成两步：先选文件，界面拿到路径后弹风险确认，确认通过才
+        ``installUpdateFile``。这样确认短语是在「已经选完文件」之后输入的。
+        """
+        folder = self._updates_dir()
+        folder.mkdir(parents=True, exist_ok=True)
+        path, _ = QFileDialog.getOpenFileName(
+            None, "选择更新包", str(folder), "更新包 (*.zip);;所有文件 (*)")
+        return path or ""
+
+    @Slot(str, result=bool)
+    def installUpdateFile(self, path: str) -> bool:
+        """安装已通过风险确认的本地 zip。"""
+        if not runtime.is_frozen():
+            self.notify.emit("源码模式不支持安装更新", "warning")
+            return False
+        archive = Path(str(path or ""))
+        if not archive.is_file() or archive.stat().st_size == 0:
+            self._fail("更新包不存在或为空")
+            return False
+        self._install_archive(archive)
+        return True
+
     @Slot()
     def installFromFile(self) -> None:
         """高级用法：手动选一个 RinLauncher.zip（不推荐，仅作备份手段）。"""
@@ -700,6 +814,46 @@ class UpdateManager(QObject):
             None, "选择更新包", str(folder), "更新包 (*.zip);;所有文件 (*)")
         if path:
             self._install_archive(Path(path))
+    # ------------------------------------------------------------------
+    # 待安装（download 模式：下载后下次启动安装）
+    # ------------------------------------------------------------------
+    @Slot(result=bool)
+    def installPending(self) -> bool:
+        """安装上次下载后留待启动时处理的更新包。"""
+        version = str(self._pending.get("version") or "")
+        archive = Path(str(self._pending.get("archive") or ""))
+        if not version or not archive.is_file():
+            if self._pending:
+                self._clear_pending()
+                self.notify.emit("待安装的更新包已不存在，请重新下载", "warning")
+            return False
+        if not runtime.is_frozen():
+            self.notify.emit("源码模式不支持自动安装更新", "warning")
+            return False
+        self._downloaded_version = version
+        self._state = STATE_READY
+        self._digest_verified = bool(self._pending.get("digest"))
+        self._install_archive(archive)
+        return True
+
+    def _schedule_startup_install(self) -> None:
+        """download / install 模式：启动后自动接手待安装的更新。
+
+        只留一份更新包，「下次启动时安装」才不会因为重启而丢；真正的退出与
+        覆盖仍走 ``_install_archive`` 的同一条路径（会先确认辅助进程活着）。
+        """
+        if not self._pending or not runtime.is_frozen():
+            return
+        if self.autoUpdateMode not in ("download", "install"):
+            return
+        if not Path(str(self._pending.get("archive") or "")).is_file():
+            self._clear_pending()
+            return
+        self._startup_note = (
+            f"更新器：v{self._pending.get('version')} 已下载，15 秒后自动安装")
+        logger.info("Pending update %s will be installed on startup",
+                    self._pending.get("version"))
+        QTimer.singleShot(15000, self.installPending)
 
     def _install_archive(self, archive: Path) -> None:
         """校验并安装一个 zip；在线下载与「从文件安装」共用这一条路径。"""
@@ -725,6 +879,13 @@ class UpdateManager(QObject):
             if not ok:
                 self._fail(f"更新包完整性校验失败：{detail}")
                 return
+            # 先留一份修复包：数据目录一定可写，安装脚本校验通过后再落到
+            # 安装目录的 repair.zip。复制失败就不动系统文件。
+            try:
+                repair_next = self._stage_repair_archive(archive)
+            except OSError as exc:
+                self._fail(f"无法准备修复包 repair.zip：{exc}")
+                return
             target = runtime.app_dir()
             script = self._updates_dir() / "apply-update.ps1"
             result = self._result_file()
@@ -748,6 +909,7 @@ class UpdateManager(QObject):
                 "-Exe", exe.name,
                 "-LogFile", str(result),
                 "-Marker", str(marker),
+                "-RepairNext", str(repair_next),
             ], cwd=target)
             logger.info(
                 "Update helper started: pid=%s payload=%s target=%s",
@@ -790,6 +952,17 @@ class UpdateManager(QObject):
         except (OSError, ValueError, TypeError) as exc:
             return False, f"安装清单读取失败：{exc}"
         return True, ""
+
+    def _stage_repair_archive(self, archive: Path) -> Path:
+        """把这次安装用的 zip 复制成 repair-next.zip（覆盖旧的一份）。
+
+        数据目录一定可写；安装脚本在校验通过后把它 ``Move-Item`` 到安装目录
+        的 ``repair.zip``，所以修复永远只需要这一份包。
+        """
+        staged = self._updates_dir() / REPAIR_NEXT
+        staged.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(archive, staged)
+        return staged
 
     @Slot()
     def checkInstallation(self) -> None:
@@ -869,32 +1042,40 @@ class UpdateManager(QObject):
 
     @Slot()
     def repairInstallation(self) -> None:
-        """回滚到更新前备份：用于更新中断 / BSOD 后代码模块缺失。"""
-        backup = self._newest_backup()
-        if backup is None:
+        """用安装目录里唯一一份 ``repair.zip`` 重装程序文件。
+
+        ``repair.ps1`` 必须能在软件完全起不来时独立运行，所以它不等待 PID、
+        也不重启程序；这里用一份一次性包装脚本补上这两步。
+        """
+        target = runtime.app_dir()
+        if not self._repair_archive().is_file():
             self.notify.emit(
-                "没有找到更新前备份，无法自动回滚；请重新安装或运行 repair.ps1",
+                "没有找到 repair.zip（上一次更新没有留下修复包），无法自动修复；"
+                "请重新下载完整安装包，或运行安装目录下的 repair.ps1",
                 "warning")
             return
-        target = runtime.app_dir()
-        script = self._updates_dir() / "restore-backup.ps1"
-        powershell.write_script(script, self._restore_script())
+        if not (target / "repair.ps1").is_file():
+            self.notify.emit(
+                "安装目录里没有 repair.ps1，无法自动修复；请重新下载完整安装包",
+                "warning")
+            return
+        script = self._updates_dir() / "apply-repair.ps1"
+        powershell.write_script(script, self._repair_wrapper_script())
         try:
             proc = powershell.spawn_hidden(script, [
                 "-TargetPid", str(os.getpid()),
-                "-Backup", str(backup),
                 "-Target", str(target),
                 "-Exe", runtime.launch_target().name,
                 "-LogFile", str(self._result_file()),
             ], cwd=target)
-            logger.info("Repair helper started: pid=%s backup=%s", proc.pid, backup)
+            logger.info("Repair helper started: pid=%s target=%s", proc.pid, target)
         except Exception as exc:
             logger.exception("Failed to start repair helper")
             self._fail(f"修复脚本没能启动：{exc}")
             return
         self._pending_repair_proc = proc
         self._state = STATE_INSTALLING
-        self._message = "正在退出并回滚到更新前版本…"
+        self._message = "正在退出并用 repair.zip 重装程序文件…"
         self.changed.emit()
         QTimer.singleShot(700, self._confirm_repair_started)
 
@@ -909,15 +1090,8 @@ class UpdateManager(QObject):
         detail = self._result_tail() or f"辅助进程退出码 {proc.returncode}"
         self._fail(f"修复脚本没能启动（{detail}）。程序未退出，可手动运行 repair.ps1。")
 
-    def _newest_backup(self) -> Path | None:
-        root = self._app_root()
-        try:
-            candidates = sorted(
-                (path for path in root.glob("backup-*") if path.is_dir()),
-                key=lambda path: path.stat().st_mtime, reverse=True)
-        except OSError:
-            return None
-        return candidates[0] if candidates else None
+    def _repair_archive(self) -> Path:
+        return self._app_root() / REPAIR_ARCHIVE
 
     def _marker_path(self) -> Path:
         return self._updates_dir() / UPDATE_MARKER
@@ -926,11 +1100,11 @@ class UpdateManager(QObject):
         """处理上次更新留下的 ``update-in-progress.json``。
 
         * ``stage == "copied"``：复制与校验都完成了，只是没来得及删标记；
-        * 其它情况：复制中断（断电 / BSOD / 文件占用），提示用户回滚。
+        * 其它情况：复制中断（断电 / BSOD / 文件占用）。修复手段是安装目录
+          里唯一一份 ``repair.zip``（没有就不再承诺能自动恢复）。
         """
         marker = self._marker_path()
         if not marker.is_file():
-            self._pending_backup = self._newest_backup()
             return
         try:
             # PowerShell 5.1 的 Set-Content -Encoding UTF8 会写 BOM；手动去掉
@@ -940,8 +1114,6 @@ class UpdateManager(QObject):
         except (OSError, ValueError):
             data = {}
         stage = str(data.get("stage") or "")
-        backup = self._newest_backup()
-        self._pending_backup = backup
         if stage == "copied":
             self._startup_note = "更新器：上次更新已完成"
             try:
@@ -949,9 +1121,14 @@ class UpdateManager(QObject):
             except OSError:
                 logger.debug("无法删除更新完成标记", exc_info=True)
             return
-        self._startup_note = (
-            "更新器：上次更新在复制阶段中断。可到「设置 → 更新」点「修复安装」"
-            "回滚到更新前版本，或运行安装目录下的 repair.ps1。")
+        if self._repair_archive().is_file():
+            self._startup_note = (
+                "更新器：上次更新在复制阶段中断。可到「设置 → 更新」点「修复安装」"
+                "用 repair.zip 重装程序文件，或运行安装目录下的 repair.ps1。")
+        else:
+            self._startup_note = (
+                "更新器：上次更新在复制阶段中断，且安装目录里没有 repair.zip。"
+                "请重新下载完整安装包，或运行安装目录下的 repair.ps1。")
         logger.warning("Interrupted update detected: %s", data)
         self._last_error = self._startup_note
         self._state = STATE_ERROR
@@ -965,6 +1142,9 @@ class UpdateManager(QObject):
         code = proc.poll()
         if code is None:
             logger.info("Update helper is alive; quitting for install")
+            # 辅助进程确认活着才清待安装记录：安装脚本已接手这份 zip，重启后
+            # 不会再把同一个版本装一遍（否则会循环）。
+            self._clear_pending()
             QCoreApplication.quit()
             return
         detail = self._result_tail() or f"辅助进程退出码 {code}"
@@ -981,7 +1161,7 @@ class UpdateManager(QObject):
 
     @staticmethod
     def _install_script() -> str:
-        """等主进程退出 → 备份 → 覆盖 → 校验 → 重启；失败自动回滚。
+        """等主进程退出 → 覆盖 → 校验 → 落 repair.zip → 重启。
 
         脚本内容必须保持 **ASCII**：它由 ``powershell.write_script`` 以带 BOM 的
         UTF-8 落盘，PowerShell 5.1 能正确解析；但日志与异常信息由系统语言环境
@@ -990,11 +1170,12 @@ class UpdateManager(QObject):
         标记文件 ``update-in-progress.json`` 分阶段更新：
 
         * ``pending`` —— 刚拉起脚本，还没动文件；
-        * ``backup`` —— 旧版本已复制到 ``backup-<时间戳>``；
         * ``copied`` —— 新文件已覆盖并通过清单校验；
         * 成功启动新版本后删除标记。
 
-        启动时看到非 ``copied`` 的标记，就说明上次复制中断，可按备份回滚。
+        ``backup-*`` 那套自动回滚已经下线：修复手段改成安装目录里唯一一份
+        ``repair.zip``（本次安装用的包，脚本在校验通过后从数据目录移入）。
+        启动时看到非 ``copied`` 的标记，就提示用户运行 ``repair.ps1``。
         """
         return "\n".join([
             "param(",
@@ -1003,7 +1184,8 @@ class UpdateManager(QObject):
             "  [string]$Target,",
             "  [string]$Exe,",
             "  [string]$LogFile,",
-            "  [string]$Marker = ''",
+            "  [string]$Marker = '',",
+            "  [string]$RepairNext = ''",
             ")",
             "$ErrorActionPreference = 'Stop'",
             "function Write-Result([string]$Text) {",
@@ -1012,10 +1194,10 @@ class UpdateManager(QObject):
             "  } catch {",
             "  }",
             "}",
-            "function Write-Stage([string]$Stage, [string]$Backup) {",
+            "function Write-Stage([string]$Stage) {",
             "  if (-not $Marker) { return }",
             "  try {",
-            "    $payload = @{ stage = $Stage; version = ''; backup = $Backup } | ConvertTo-Json -Compress",
+            "    $payload = @{ stage = $Stage; version = '' } | ConvertTo-Json -Compress",
             "    Set-Content -LiteralPath $Marker -Value $payload -Encoding UTF8",
             "  } catch {",
             "  }",
@@ -1034,7 +1216,6 @@ class UpdateManager(QObject):
             "    $stream.Dispose()",
             "  }",
             "}",
-            "$backup = Join-Path $Target ('backup-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))",
             "try {",
             "  Write-Result 'start'",
             "  try { Wait-Process -Id $TargetPid -Timeout 60 -ErrorAction SilentlyContinue } catch {",
@@ -1044,16 +1225,6 @@ class UpdateManager(QObject):
             "  if (-not (Test-Path -LiteralPath $payloadExe)) {",
             "    throw 'payload has no RinLauncher.exe'",
             "  }",
-            "  # Back up the current install before touching anything. data/ is",
-            "  # preserved in place and never copied into the backup.",
-            "  New-Item -ItemType Directory -Path $backup -Force | Out-Null",
-            "  Get-ChildItem -LiteralPath $Target -Force | Where-Object {",
-            "    $_.Name -ne 'data' -and $_.Name -ne 'updates' -and $_.Name -notlike 'backup-*'",
-            "  } | ForEach-Object {",
-            "    Copy-Item -LiteralPath $_.FullName -Destination $backup -Recurse -Force -ErrorAction Stop",
-            "  }",
-            "  Write-Stage 'backup' $backup",
-            "  Write-Result 'backup'",
             "  $payloadData = Join-Path $Payload 'data'",
             "  if (Test-Path -LiteralPath $payloadData) {",
             "    Remove-Item -LiteralPath $payloadData -Recurse -Force -ErrorAction SilentlyContinue",
@@ -1087,7 +1258,15 @@ class UpdateManager(QObject):
             "  } else {",
             "    Write-Result 'manifest-missing'",
             "  }",
-            "  Write-Stage 'copied' $backup",
+            "  if ($RepairNext -and (Test-Path -LiteralPath $RepairNext)) {",
+            "    try {",
+            "      Move-Item -LiteralPath $RepairNext -Destination (Join-Path $Target 'repair.zip') -Force -ErrorAction Stop",
+            "      Write-Result 'repair'",
+            "    } catch {",
+            "      Write-Result ('repair-failed ' + $_.Exception.Message)",
+            "    }",
+            "  }",
+            "  Write-Stage 'copied'",
             "  Write-Result 'copied'",
             "  Start-Process -FilePath (Join-Path $Target $Exe) -WorkingDirectory $Target",
             "  Write-Result 'started'",
@@ -1096,16 +1275,8 @@ class UpdateManager(QObject):
             "  Write-Result 'OK'",
             "} catch {",
             "  Write-Result ('FAIL ' + $_.Exception.Message)",
-            "  # Roll back whatever was copied, then relaunch the old build.",
-            "  try {",
-            "    if (Test-Path -LiteralPath $backup) {",
-            "      Get-ChildItem -LiteralPath $backup -Force | ForEach-Object {",
-            "        Copy-Item -LiteralPath $_.FullName -Destination $Target -Recurse -Force -ErrorAction SilentlyContinue",
-            "      }",
-            "      Write-Result 'rolled-back'",
-            "    }",
-            "  } catch {",
-            "  }",
+            "  # Automatic rollback is gone: relaunch the old build and let the user",
+            "  # run repair.ps1 (repair.zip is only placed after a verified copy).",
             "  if ($Marker) { Remove-Item -LiteralPath $Marker -Force -ErrorAction SilentlyContinue }",
             "  try {",
             "    Start-Process -FilePath (Join-Path $Target $Exe) -WorkingDirectory $Target",
@@ -1116,12 +1287,15 @@ class UpdateManager(QObject):
         ])
 
     @staticmethod
-    def _restore_script() -> str:
-        """等待主进程退出 → 用 backup-* 覆盖安装目录 → 重新启动。"""
+    def _repair_wrapper_script() -> str:
+        """等主进程退出 → 调安装目录的 repair.ps1 -Restore → 重新启动。
+
+        repair.ps1 自己必须能在软件完全起不来时独立运行，所以它不等待 PID、
+        也不重启程序；这两件事由这份一次性包装脚本负责。脚本同样保持 ASCII。
+        """
         return "\n".join([
             "param(",
             "  [int]$TargetPid,",
-            "  [string]$Backup,",
             "  [string]$Target,",
             "  [string]$Exe,",
             "  [string]$LogFile",
@@ -1135,12 +1309,12 @@ class UpdateManager(QObject):
             "  try { Wait-Process -Id $TargetPid -Timeout 60 -ErrorAction SilentlyContinue } catch {",
             "  }",
             "  Start-Sleep -Milliseconds 1200",
-            "  if (-not (Test-Path -LiteralPath $Backup)) { throw 'backup not found' }",
-            "  Get-ChildItem -LiteralPath $Backup -Force | ForEach-Object {",
-            "    Copy-Item -LiteralPath $_.FullName -Destination $Target -Recurse -Force -ErrorAction Stop",
-            "  }",
-            "  Write-Result 'restored'",
-            "  Remove-Item -LiteralPath (Join-Path $Target 'updates\\update-in-progress.json') -Force -ErrorAction SilentlyContinue",
+            "  $repair = Join-Path $Target 'repair.ps1'",
+            "  if (-not (Test-Path -LiteralPath $repair)) { throw 'repair.ps1 not found' }",
+            "  $shell = Join-Path $env:SystemRoot 'System32\\WindowsPowerShell\\v1.0\\powershell.exe'",
+            "  $proc = Start-Process -FilePath $shell -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', $repair, '-Target', $Target, '-Restore', '-Force') -WindowStyle Hidden -Wait -PassThru",
+            "  Write-Result ('repair-exit ' + $proc.ExitCode)",
+            "  if ($proc.ExitCode -ne 0) { throw ('repair.ps1 exit ' + $proc.ExitCode) }",
             "  Start-Process -FilePath (Join-Path $Target $Exe) -WorkingDirectory $Target",
             "  Write-Result 'OK'",
             "} catch {",
@@ -1159,6 +1333,54 @@ class UpdateManager(QObject):
         safe = re.sub(r"[^0-9A-Za-z._-]", "_", str(version or "unknown"))
         return self._updates_dir() / f"RinLauncher-{safe}.zip"
 
+    def _pending_file(self) -> Path:
+        return self._updates_dir() / PENDING_INSTALL
+
+    def _load_pending(self) -> dict[str, Any]:
+        """读取待安装记录；坏文件 / 缺字段一律当作没有。"""
+        try:
+            # PowerShell 5.1 的 Set-Content 会带 BOM，手动剥掉（不用 utf-8-sig）。
+            text = self._pending_file().read_text(encoding="utf-8").lstrip("\ufeff")
+            data = json.loads(text)
+        except (OSError, ValueError, TypeError):
+            return {}
+        if not isinstance(data, dict):
+            return {}
+        version = str(data.get("version") or "")
+        archive = str(data.get("archive") or "")
+        if not version or not archive:
+            return {}
+        return {
+            "version": version,
+            "archive": archive,
+            "digest": str(data.get("digest") or ""),
+            "savedAt": str(data.get("savedAt") or ""),
+        }
+
+    def _save_pending(self, version: str, archive: Path, digest: str) -> bool:
+        """记下「已下载、等下次启动安装」的更新包。"""
+        data = {
+            "version": str(version),
+            "archive": str(archive),
+            "digest": str(digest or ""),
+            "savedAt": time.strftime("%Y-%m-%d %H:%M:%S"),
+        }
+        if not atomic.atomic_write_text(
+                self._pending_file(),
+                json.dumps(data, ensure_ascii=False)):
+            logger.warning("无法写入待安装记录 %s", self._pending_file())
+            return False
+        self._pending = data
+        return True
+
+    def _clear_pending(self) -> None:
+        self._pending = {}
+        try:
+            self._pending_file().unlink(missing_ok=True)
+        except OSError:
+            logger.debug("无法删除待安装记录", exc_info=True)
+        self.changed.emit()
+
     def _result_file(self) -> Path:
         return self._config.log_dir / "update-apply.txt"
 
@@ -1175,42 +1397,21 @@ class UpdateManager(QObject):
         return "\n".join(rows[-lines:])
 
     def _cleanup_legacy(self) -> None:
-        """清掉 1.1.8 及以前留下的回滚产物与解包残留。
+        """启动时清掉遗留产物（与设置 → 存储页共用 cleanup 模块的规则）。
 
-        ``old.zip`` 那套备份 / 还原已经整体下线（回滚改成「下载一个旧版本」），
-        留着只是白占几十 MB。
+        ``old.zip`` / ``backup-*`` / 旧修复脚本都已下线，留着只是白占几十 MB；
+        唯一的例外是「下次启动时安装」的那份 zip。
         """
-        removed: list[str] = []
-        targets: list[Path] = [self._app_root() / "old.zip"]
-        updates = self._updates_dir()
-        if updates.is_dir():
-            targets.extend(updates.glob("staging-*"))
-            targets.extend(updates.glob("rollback-*.zip"))
-            # 下载完成后 install 脚本会删 payload；中断 / 手动安装会留下 zip。
-            # 启动阶段用户还没开始新下载，全部清掉是安全的。
-            targets.extend(updates.glob("RinLauncher-*.zip"))
-            targets.append(updates / "apply-update.ps1")
-        for path in targets:
-            try:
-                if path.is_dir():
-                    shutil.rmtree(path, ignore_errors=True)
-                elif path.exists():
-                    path.unlink()
-                else:
-                    continue
-                removed.append(path.name)
-            except OSError:
-                logger.debug("无法清理旧的更新残留 %s", path, exc_info=True)
-        # 只保留最近两份更新前备份：一份用于本次回滚，一份兜底上一次。
         try:
-            backups = sorted(
-                (path for path in self._app_root().glob("backup-*") if path.is_dir()),
-                key=lambda path: path.stat().st_mtime, reverse=True)
-            for stale in backups[2:]:
-                shutil.rmtree(stale, ignore_errors=True)
-                removed.append(stale.name)
+            items = cleanup.scan(self._app_root(), self._config.config_dir)["items"]
         except OSError:
-            logger.debug("无法清理旧的更新备份", exc_info=True)
+            logger.debug("扫描可清理文件失败", exc_info=True)
+            items = []
+        pending_archive = str(self._pending.get("archive") or "")
+        if pending_archive:
+            items = [item for item in items
+                     if str(item.get("path") or "") != pending_archive]
+        removed = cleanup.run(items)["removed"]
         # 安装结果日志只留最近 5 份；更早的已经诊断不到，只会占空间。
         try:
             results = sorted(

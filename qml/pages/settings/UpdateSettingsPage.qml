@@ -4,6 +4,7 @@ import QtQuick.Layouts 2.15
 import RinUI
 
 import "../../components"
+import "../../dialogs"
 
 // 设置 → 更新：顶部版本栏负责检查 / 下载 / 安装，页面底部单独负责回滚。
 // 回滚不再依赖 old.zip：在底部旧版本列表里选一个低于当前版本的 Release 重装。
@@ -11,6 +12,9 @@ Item {
     id: pageRoot
 
     property var page
+
+    // 离线包安装的独立确认窗口（Window 不能进 Item 子项列表，用属性承载）。
+    property RiskConfirmDialog riskConfirmDialog: RiskConfirmDialog {}
 
     readonly property var mirrorNames: ["github", "ghfast", "ghproxy"]
     readonly property var speedResults: pageRoot.page && pageRoot.page.updater
@@ -157,30 +161,59 @@ Item {
                 iconKey: "ic_fluent_arrow_download_20_regular"
 
                 FormRow {
-                    label: qsTr("自动提醒通道")
-                    description: qsTr("只影响自动检查时的提示；下面列表里始终包含全部版本")
+                    // 用户把「更新通道」定义成一个独立功能，不是「自动提醒通道」；
+                    // 但它确实只决定自动检查和提醒哪个版本 —— 下面那份版本列表
+                    // 始终是全部版本，手动装卸与回滚都不受它影响。
+                    label: qsTr("更新通道")
+                    description: qsTr("只决定自动检查和提醒哪个版本；下面列表始终列出全部版本")
                     RinComboBox {
                         id: channelCombo
                         Layout.preferredWidth: 220
-                        model: [qsTr("仅正式版"), qsTr("包含预发布")]
+                        // 三档语义：正式版只提醒 prerelease=false，预览版只提醒
+                        // prerelease=true（不含正式版），全部按发布时间取最新。
+                        model: [qsTr("正式版"), qsTr("预览版"), qsTr("接收全部更新")]
                         onActivated: function (index) {
                             if (!pageRoot.page.updater) return
                             pageRoot.page.updater.setChannel(
-                                index === 0 ? "stable" : "prerelease")
+                                index === 0 ? "stable"
+                                : index === 1 ? "prerelease" : "all")
                         }
                     }
                 }
 
+                // download 模式下载完成后留一份待安装包，重启后由这里提示安装。
                 FormRow {
-                    label: qsTr("启动时检查")
-                    Switch {
-                        id: autoCheckSwitch
-                        checkedText: qsTr("开")
-                        uncheckedText: qsTr("关")
-                        onCheckedChanged: {
+                    visible: pageRoot.page.updatePendingVersion.length > 0
+                    label: qsTr("待安装更新")
+                    description: qsTr("v%1 已下载，下次启动时会自动安装").arg(
+                        pageRoot.page.updatePendingVersion)
+                    Button {
+                        text: qsTr("立即安装")
+                        icon.name: "ic_fluent_arrow_sync_20_regular"
+                        highlighted: true
+                        onClicked: pageRoot.installPendingNow()
+                    }
+                }
+
+                FormRow {
+                    label: qsTr("自动更新")
+                    description: qsTr("关闭 / 仅通知 / 下载更新（下次启动时安装）/ 下载并立即安装")
+                    RinComboBox {
+                        id: autoUpdateCombo
+                        Layout.preferredWidth: 260
+                        model: [
+                            qsTr("关闭"),
+                            qsTr("仅通知"),
+                            qsTr("下载更新（下次启动时安装）"),
+                            qsTr("下载并立即安装")
+                        ]
+                        onActivated: function (index) {
                             if (!pageRoot.page || pageRoot.page.syncing) return
                             if (!pageRoot.page.updater) return
-                            pageRoot.page.updater.setAutoCheck(checked)
+                            pageRoot.page.updater.setAutoUpdateMode(
+                                index === 0 ? "off"
+                                : index === 1 ? "notify"
+                                : index === 2 ? "download" : "install")
                         }
                     }
                 }
@@ -299,11 +332,7 @@ Item {
                         text: qsTr("选择本地 zip…")
                         icon.name: "ic_fluent_arrow_upload_20_regular"
                         enabled: !pageRoot.page.updateBusy
-                        onClicked: {
-                            if (pageRoot.page && pageRoot.page.updater) {
-                                pageRoot.page.updater.installFromFile()
-                            }
-                        }
+                        onClicked: pageRoot.pickLocalPackage()
                     }
                     Button {
                         text: qsTr("重启到恢复模式")
@@ -518,6 +547,25 @@ Item {
         }
     }
 
+    function pickLocalPackage() {
+        if (!pageRoot.page || !pageRoot.page.updater) return
+        var path = pageRoot.page.updater.chooseUpdateArchive()
+        if (!path) return
+        pageRoot.riskConfirmDialog.ask(
+            qsTr("安装 %1 会直接覆盖当前程序文件；安装失败时可能无法启动，建议先备份数据目录。确认要继续时，请输入下面的短语：").arg(path),
+            pageRoot.page.updater.riskPhrase,
+            function () { pageRoot.page.updater.installUpdateFile(path) })
+    }
+
+    function installPendingNow() {
+        if (page.updater && page.updater.pendingInstallVersion.length > 0) {
+            page.openConfirm(
+                qsTr("安装 v%1？程序会退出，替换文件后自动重启。").arg(
+                    page.updater.pendingInstallVersion),
+                function () { page.updater.installPending() })
+        }
+    }
+
     function downloadNow() {
         if (page.updater) {
             page.updater.downloadSelected()
@@ -550,8 +598,11 @@ Item {
 
     function reload() {
         var model = page.model
-        channelCombo.currentIndex = model.updateChannel === "prerelease" ? 1 : 0
-        autoCheckSwitch.checked = model.autoCheckUpdates !== false
+        channelCombo.currentIndex = model.updateChannel === "prerelease" ? 1
+            : model.updateChannel === "all" ? 2 : 0
+        autoUpdateCombo.currentIndex = model.autoUpdateMode === "off" ? 0
+            : model.autoUpdateMode === "install" ? 3
+            : model.autoUpdateMode === "download" ? 2 : 1
         mirrorCombo.currentIndex = Math.max(0,
             pageRoot.mirrorNames.indexOf(model.updateMirror || "github"))
         mirrorAutoSwitch.checked = model.updateMirrorAuto !== false

@@ -19,6 +19,8 @@ QtObject {
     property var backupInfo: ({})
     property var backups: []
     property var storageInfo: ({})
+    // 可清理文件扫描结果：{ items: [...], bytes: n }，存储页与恢复窗口共用。
+    property var cleanupInfo: ({})
 
     // 读取配置时控件会跟着变。这个标记把「程序赋值」和「用户操作」区分开，
     // 免得一次重读把所有值又当成用户改动写回磁盘。
@@ -62,6 +64,9 @@ QtObject {
     readonly property string updateReleaseUrl: updater ? updater.releaseUrl : ""
     readonly property string updateCurrentVersion: updater ? updater.currentVersion : ""
     readonly property string updateLatestVersion: updater ? updater.latestVersion : ""
+    // download 模式下载完成的版本号；非空时更新页显示「立即安装」。
+    readonly property string updatePendingVersion: updater
+        ? updater.pendingInstallVersion : ""
 
     readonly property var activeSection: sections[Math.max(0,
         Math.min(currentIndex, sections.length - 1))]
@@ -149,6 +154,10 @@ QtObject {
     function reloadStorageInfo() {
         storageInfo = ConfigManager.getStorageUsage()
         storageReloadRequested()
+    }
+
+    function reloadCleanupInfo() {
+        cleanupInfo = ConfigManager.autocleanScan()
     }
 
     // 先攒进 pending，再由定时器合并写盘；主题这类要立刻看到效果的顺手就应用。

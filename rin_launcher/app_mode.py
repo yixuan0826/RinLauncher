@@ -38,11 +38,11 @@ DEFAULTS: dict[str, Any] = {
     "channel": "stable",
     "recovery": False,
 }
-CHANNEL_VALUES: tuple[str, ...] = ("stable", "prerelease")
+CHANNEL_VALUES: tuple[str, ...] = ("stable", "prerelease", "all")
 
 _TEMPLATE = """\
 # Rin Launcher 启动配置
-# 布尔项只写 true / false；channel 只写 stable / prerelease。
+# 布尔项只写 true / false；channel 只写 stable / prerelease / all。
 # 修改后重启程序生效。
 first-run==true
 normal-boot==true

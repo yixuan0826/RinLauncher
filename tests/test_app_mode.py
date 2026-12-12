@@ -196,3 +196,26 @@ def test_appmodset_upgrade_keeps_existing_file(tmp_path):
     assert problems == []
     assert values["first-run"] is False
     assert path.read_text(encoding="utf-8") == original
+
+
+def test_channel_accepts_three_values(tmp_path):
+    """通道三档：stable / prerelease / all。旧值仍然合法，不需要迁移代码。"""
+    values, problems = app_mode.parse("channel==all\n")
+    assert values["channel"] == "all"
+    assert problems == []
+    assert app_mode.CHANNEL_VALUES == ("stable", "prerelease", "all")
+
+    for legacy in ("stable", "prerelease"):
+        values, problems = app_mode.parse(f"channel=={legacy}\n")
+        assert values["channel"] == legacy
+        assert problems == []
+
+
+def test_template_documents_three_channels(tmp_path):
+    """生成的模板注释要写清三档取值，避免用户手改时又写坏。"""
+    values, problems, path = app_mode.load(tmp_path)
+    assert problems == []
+    assert values["channel"] == "stable"
+    text = path.read_text(encoding="utf-8")
+    assert "stable / prerelease / all" in text
+    assert "channel==stable" in text

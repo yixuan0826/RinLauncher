@@ -90,6 +90,37 @@ Item {
             }
 
             SettingsGroup {
+                title: qsTr("清理")
+                iconKey: "ic_fluent_broom_20_regular"
+
+                FormRow {
+                    label: qsTr("可清理空间")
+                    description: (pageRoot.page.cleanupInfo.bytes || 0) > 0
+                        ? qsTr("可清理 %1 MB").arg(
+                              (pageRoot.page.cleanupInfo.bytes / 1048576).toFixed(1))
+                        : qsTr("没有可清理的文件")
+                    Button {
+                        text: qsTr("扫描")
+                        icon.name: "ic_fluent_arrow_sync_20_regular"
+                        onClicked: pageRoot.page.reloadCleanupInfo()
+                    }
+                    Button {
+                        text: qsTr("清理")
+                        icon.name: "ic_fluent_delete_20_regular"
+                        enabled: (pageRoot.page.cleanupInfo.bytes || 0) > 0
+                        onClicked: pageRoot.page.openConfirm(
+                            qsTr("清理将释放 %1 MB，会删除更新缓存、旧备份与缩略图，确定继续？")
+                                .arg((pageRoot.page.cleanupInfo.bytes / 1048576).toFixed(1)),
+                            function () {
+                                ConfigManager.autocleanRun(
+                                    pageRoot.page.cleanupInfo.items || [])
+                                pageRoot.page.reloadCleanupInfo()
+                            })
+                    }
+                }
+            }
+
+            SettingsGroup {
                 title: qsTr("恢复")
                 iconKey: "ic_fluent_shield_20_regular"
 
@@ -108,6 +139,7 @@ Item {
     }
 
     function reload() {
-        // 数据来自 page.storageInfo 的绑定，这里只为保持各页统一接口。
+        // storageInfo 由 SettingsStore 绑定；可清理项每次进页面重新扫一遍。
+        pageRoot.page.reloadCleanupInfo()
     }
 }

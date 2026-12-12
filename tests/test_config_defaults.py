@@ -47,6 +47,8 @@ def test_default_config_has_no_quick_action_library():
     assert config["settings"]["startupMode"] == "off"
     assert config["settings"]["updateChannel"] == "stable"
     assert config["settings"]["autoCheckUpdates"] is True
+    # 自动更新四档：默认只检查并通知，不自动下载 / 安装。
+    assert config["settings"]["autoUpdateMode"] == "notify"
     assert config["settings"]["compactMode"] == "normal"
     assert config["settings"]["windowCorner"] == "bottom-right"
     assert config["settings"]["compactTransparency"] == 82

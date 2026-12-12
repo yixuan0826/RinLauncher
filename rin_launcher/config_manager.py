@@ -45,6 +45,7 @@ from rin_launcher import (
     atomic,
     autostart,
     build_info,
+    cleanup,
     drives,
     ecoqos,
     logging_setup,
@@ -59,6 +60,7 @@ from rin_launcher import backups as backup_store
 from rin_launcher.config_backup import BackupMixin
 from rin_launcher.config_notify import NotifyMixin
 from rin_launcher.config_schema import (
+    AUTO_UPDATE_MODES,
     DEFAULT_SETTINGS,
     # 这两个是给调用方用的再导出（QML 门面、测试历来从这里取），
     # 本模块自己不再直接使用。
@@ -91,7 +93,7 @@ LICENSE_FILES = {
     "rinlauncher": "LICENSE-RinLauncher.txt",
     "rinui": "LICENSE-RinUI.txt",
     "lawnicons": "LICENSE-LawnIcons.txt",
-    "misans": "LICENSE-MiSans.txt",
+    "misans": "LICENSE-MiSans.pdf",
 }
 
 # ── 常驻小窗的两块 ──────────────────────────────────────────────────
@@ -485,6 +487,7 @@ class ConfigManager(BackupMixin, NotifyMixin, ThumbsMixin, QObject):
                 or old_version != CONFIG_VERSION
                 or "updateChannel" not in raw_settings
                 or "autoCheckUpdates" not in raw_settings
+                or "autoUpdateMode" not in raw_settings
                 or "notifications" not in raw
                 or bool(new_keys - set(raw_settings))
                 or bool(set(raw_settings) - set(DEFAULT_SETTINGS))
@@ -605,8 +608,17 @@ class ConfigManager(BackupMixin, NotifyMixin, ThumbsMixin, QObject):
             settings["startupMode"] = "normal"
         if settings.get("startupMode") not in ("off", "normal", "admin"):
             settings["startupMode"] = "off"
-        if settings.get("updateChannel") not in ("stable", "prerelease"):
+        if settings.get("updateChannel") not in app_mode.CHANNEL_VALUES:
             settings["updateChannel"] = "stable"
+        # 自动更新四档：旧布尔键只用于迁移。只有配置里没有 autoUpdateMode 时
+        # 才按 autoCheckUpdates 的旧值推断；之后 autoCheckUpdates 只是派生
+        # 值（main.py 仍在读它决定启动时要不要检查）。
+        if "autoUpdateMode" not in raw_settings:
+            settings["autoUpdateMode"] = (
+                "notify" if bool(settings.get("autoCheckUpdates", True)) else "off")
+        elif settings.get("autoUpdateMode") not in AUTO_UPDATE_MODES:
+            settings["autoUpdateMode"] = "notify"
+        settings["autoCheckUpdates"] = settings["autoUpdateMode"] != "off"
         if settings.get("tileSize") not in ("small", "medium", "large"):
             settings["tileSize"] = "medium"
         # 界面缩放：0.8~1.4 之间的两位小数；写坏了回 1.0。
@@ -632,7 +644,6 @@ class ConfigManager(BackupMixin, NotifyMixin, ThumbsMixin, QObject):
                              ("miniTransparency", 30)):
             settings[key] = _clamp_int(settings.get(key), default, 0, 90)
         settings["shortcutArrowGlobal"] = bool(settings.get("shortcutArrowGlobal", True))
-        settings["autoCheckUpdates"] = bool(settings.get("autoCheckUpdates", True))
         data["settings"] = settings
         # 通知开关：按类别补齐渠道，写坏的键直接忽略（旧配置没有这一段）。
         data["notifications"] = notifications.normalize(data.get("notifications"))
@@ -845,6 +856,24 @@ class ConfigManager(BackupMixin, NotifyMixin, ThumbsMixin, QObject):
             "backupCount": backup_count,
             "backupSize": _human_size(backup_size),
         }
+    # ── 自动清理（设置 → 存储 / 恢复窗口） ───────────────────────────
+    @Slot(result="QVariantMap")
+    def autocleanScan(self) -> dict[str, Any]:
+        """扫描可清理的遗留文件；``autocleanRun`` 负责真正删除。"""
+        return cleanup.scan(self._app_root(), self.config_dir)
+
+    @Slot("QVariantList", result="QVariantMap")
+    def autocleanRun(self, items: list[dict[str, Any]]) -> dict[str, Any]:
+        result = cleanup.run(items)
+        if result["freed"] > 0:
+            self.showToast.emit(f"已清理 {_human_size(result['freed'])}", "success")
+        elif result["removed"]:
+            self.showToast.emit(f"已清理 {len(result['removed'])} 项", "success")
+        elif result["failed"]:
+            self.showToast.emit("没有可清理的文件（部分文件删不掉）", "warning")
+        else:
+            self.showToast.emit("没有可清理的文件", "info")
+        return result
 
     @Slot(result=bool)
     def copyDiagnostics(self) -> bool:
@@ -1868,7 +1897,7 @@ class ConfigManager(BackupMixin, NotifyMixin, ThumbsMixin, QObject):
 
     @Slot(str, result=bool)
     def setUpdateChannel(self, channel: str) -> bool:
-        channel = channel if channel in ("stable", "prerelease") else "stable"
+        channel = channel if channel in app_mode.CHANNEL_VALUES else "stable"
         settings = self._config["settings"]
         if settings.get("updateChannel") == channel:
             return True
@@ -1883,13 +1912,22 @@ class ConfigManager(BackupMixin, NotifyMixin, ThumbsMixin, QObject):
             return False
         return self.save(changed="settings")
 
+    @Slot(str, result=bool)
+    def setAutoUpdateMode(self, mode: str) -> bool:
+        """自动更新四档：off / notify / download / install。"""
+        mode = mode if mode in AUTO_UPDATE_MODES else "notify"
+        settings = self._config["settings"]
+        if settings.get("autoUpdateMode") == mode:
+            return True
+        settings["autoUpdateMode"] = mode
+        # 保留键同步成派生值：main.py 仍按 autoCheckUpdates 决定启动时检查。
+        settings["autoCheckUpdates"] = mode != "off"
+        return self.save(changed="settings")
+
     @Slot(bool, result=bool)
     def setAutoCheckUpdates(self, enabled: bool) -> bool:
-        enabled = bool(enabled)
-        if bool(self._config["settings"].get("autoCheckUpdates", True)) == enabled:
-            return True
-        self._config["settings"]["autoCheckUpdates"] = enabled
-        return self.save(changed="settings")
+        """旧接口保留成薄包装：``updater.py`` / ``main.py`` 还在引用。"""
+        return self.setAutoUpdateMode("notify" if bool(enabled) else "off")
 
     @Slot(str, result=bool)
     def setUpdateMirror(self, mirror: str) -> bool:

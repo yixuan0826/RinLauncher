@@ -26,10 +26,26 @@ Item {
     signal usbContextRequested(real x, real y)
 
     readonly property int gap: Math.round(8 * root.scaleFactor)
-    implicitHeight: Math.round(72 * root.scaleFactor)
-    readonly property int cardHeight: Math.round(66 * root.scaleFactor)
     readonly property int cardPadding: Math.round(12 * root.scaleFactor)
     readonly property int cardIconSize: Math.round(24 * root.scaleFactor)
+    // 名称最多两行（U 盘名常常比卡片还宽）。行高用 RinUI 的 BodyStrong / Caption
+    // 行高，和 CompactTile 的两行标题同一套写法，不要自己估。
+    readonly property int nameLineHeight: Math.round(
+        Theme.currentTheme.typography.bodyStrongLineHeight * root.scaleFactor)
+    readonly property int captionLineHeight: Math.round(
+        Theme.currentTheme.typography.captionLineHeight * root.scaleFactor)
+    readonly property int lineGap: Math.round(2 * root.scaleFactor)
+    readonly property int meterHeight: Math.round(4 * root.scaleFactor)
+    // 三张卡片共用同一个高度：按最高的那张（U 盘卡：名称两行 + 占用信息一行 +
+    // 占用条）预留，再与旧的死值 66 取大保底。只让 U 盘卡自己长高的话，第三行
+    // 会参差不齐。
+    readonly property int cardHeight: Math.max(
+        Math.round(66 * root.scaleFactor),
+        root.nameLineHeight * 2 + root.captionLineHeight + root.meterHeight
+            + root.lineGap * 2 + root.gap * 2)
+    // 卡片长高多少，第三行就跟着长多少；旧版 72 - 66 = 6 的余量保持不变。
+    implicitHeight: Math.max(Math.round(72 * root.scaleFactor),
+                             root.cardHeight + Math.round(6 * root.scaleFactor))
 
     // 至少两张卡（存储 + U 盘），超过两张就等宽压缩，再多横向滚动。
     // 之前统一 202，两张卡就会顶出可视区、还剩半截在滚动里。
@@ -224,11 +240,17 @@ Item {
                     ColumnLayout {
                         Layout.fillWidth: true
                         Layout.alignment: Qt.AlignVCenter
-                        spacing: Math.round(2 * root.scaleFactor)
+                        spacing: root.lineGap
 
                         Text {
                             Layout.fillWidth: true
+                            // U 盘名常常比卡片还宽：允许折成两行，第二行还放不下
+                            // 再省略，别像单行时那样只剩「SanDisk…」看不出型号。
+                            wrapMode: Text.WrapAtWordBoundaryOrAnywhere
+                            maximumLineCount: 2
                             elide: Text.ElideRight
+                            lineHeightMode: Text.FixedHeight
+                            lineHeight: root.nameLineHeight
                             font.pixelSize: Math.round(
                                 Theme.currentTheme.typography.bodyStrongSize
                                 * root.scaleFactor)
@@ -252,7 +274,7 @@ Item {
 
                         Rectangle {
                             Layout.fillWidth: true
-                            Layout.preferredHeight: Math.round(4 * root.scaleFactor)
+                            Layout.preferredHeight: root.meterHeight
                             radius: Math.round(2 * root.scaleFactor)
                             visible: usbCard.device !== null && usbCard.percent > 0
                             color: Theme.currentTheme.colors.controlSecondaryColor

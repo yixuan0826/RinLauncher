@@ -36,7 +36,10 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "autoBackupIntervalDays": 7,
     "autoBackupKeep": 8,
     "updateChannel": "stable",
+    # 已废弃：1.2.11 起由 autoUpdateMode 取代，只为迁移旧配置保留。读入时按
+    # autoUpdateMode 派生同步；main.py 仍读它决定启动时要不要检查更新。
     "autoCheckUpdates": True,
+    "autoUpdateMode": "notify",
     "updateMirror": "github",
     "updateMirrorAuto": True,
     # 小窗形态：normal（完整启动台）/ mini（单行工具条）。
@@ -63,6 +66,13 @@ DEFAULT_SETTINGS: dict[str, Any] = {
 # 这里只保留同名引用，避免调用方到处改 import。
 NOTIFY_CATEGORIES = notifications.CATEGORIES
 NOTIFY_CHANNELS = notifications.CHANNELS
+
+#: 自动更新四档语义：
+#: * ``off`` —— 不检查；
+#: * ``notify`` —— 检查并通知，不下载；
+#: * ``download`` —— 检查并下载，下次启动时安装；
+#: * ``install`` —— 检查、下载、立即安装。
+AUTO_UPDATE_MODES: tuple[str, ...] = ("off", "notify", "download", "install")
 
 
 def _clamp_int(raw: Any, default: int, low: int, high: int) -> int:

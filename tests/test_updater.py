@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import codecs
+import json
 import os
 import subprocess
 import sys
@@ -15,7 +16,7 @@ import pytest
 
 import rin_launcher.config_manager as cm
 from rin_launcher import __version__, powershell
-from rin_launcher.updater import UpdateManager
+from rin_launcher.updater import UpdateManager, pick_channel_release
 from rin_launcher.updater_release import (
     clean_release_notes,
     parse_release_notes,
@@ -95,9 +96,13 @@ def test_install_script_preserves_data():
     assert "data" in script
     assert "Copy-Item" in script
     assert "Start-Process" in script
-    # 回滚机制已下线：脚本不再打包 old.zip。
+    # 回滚机制已下线：脚本不再打包 old.zip，也不再生成 backup-*。
     assert "old.zip" not in script
     assert "Compress-Archive" not in script
+    assert "backup-" not in script
+    # 安装成功后把这次用的 zip 落到安装目录的 repair.zip。
+    assert "repair.zip" in script
+    assert "RepairNext" in script
     script.encode("ascii")  # 脚本内容保持 ASCII，避开 PowerShell 的编码坑
 
 
@@ -351,6 +356,8 @@ def test_install_script_replaces_files_and_reports_ok(tmp_path):
     (payload / "extra.txt").write_text("extra", encoding="ascii")
     (payload / "data").mkdir()
     (payload / "data" / "config.yaml").write_text("should-not-copy", encoding="ascii")
+    repair_next = tmp_path / "repair-next.zip"
+    repair_next.write_bytes(b"repair-package")
 
     result = logs / "update-apply.txt"
     script = powershell.write_script(tmp_path / "apply-update.ps1",
@@ -363,6 +370,7 @@ def test_install_script_replaces_files_and_reports_ok(tmp_path):
             "-Target", str(target),
             "-Exe", "RinLauncher.cmd",
             "-LogFile", str(result),
+            "-RepairNext", str(repair_next),
         ])
         assert proc.wait(timeout=90) == 0
     finally:
@@ -372,21 +380,27 @@ def test_install_script_replaces_files_and_reports_ok(tmp_path):
     assert (target / "keep.txt").read_text(encoding="ascii") == "new"
     # 数据目录永远不跟随更新包覆盖
     assert (target / "data" / "config.yaml").read_text(encoding="ascii") == "keep-me"
-    # 不再生成 old.zip
+    # 不再生成 old.zip / backup-*；这次用的 zip 变成唯一一份 repair.zip。
     assert not (target / "old.zip").exists()
+    assert not list(target.glob("backup-*"))
+    assert (target / "repair.zip").read_bytes() == b"repair-package"
+    assert not repair_next.exists()
 
     text = powershell.read_text(result)
     assert "copied" in text
     assert "OK" in text
 
-    # 新程序被拉起来了（.cmd 会在工作目录里写 marker.txt）
+    # 新程序被拉起来了（.cmd 会在工作目录里写 marker.txt）。文件先出现、
+    # 内容后写完，所以等到内容也出来再断言，避免竞态。
     marker = target / "marker.txt"
+    marker_text = ""
     for _ in range(100):
         if marker.exists():
-            break
+            marker_text = marker.read_text(encoding="ascii").strip()
+            if marker_text:
+                break
         time.sleep(0.1)
-    assert marker.exists()
-    assert marker.read_text(encoding="ascii").strip() == "new"
+    assert marker_text == "new"
 
 
 # ----------------------------------------------------------------------
@@ -454,8 +468,259 @@ def test_cleanup_removes_downloads_and_keeps_recovery_marker(qapp, tmp_path, mon
     assert not (updates / "apply-update.ps1").exists()
     # 标记文件是恢复 / 回滚的依据，清理不能碰。
     assert marker.is_file()
-    assert not (app_root / "backup-old").exists()
-    assert (app_root / "backup-mid").is_dir()
-    assert (app_root / "backup-new").is_dir()
+    # backup-* 那套修复机制已整体下线：启动清理全部删掉。
+    assert not list(app_root.glob("backup-*"))
     remaining = sorted(path.name for path in manager.log_dir.glob("update-apply-*.txt"))
     assert remaining == [f"update-apply-{index}.txt" for index in range(3, 8)]
+
+
+# ----------------------------------------------------------------------
+# 更新通道三档：stable / prerelease / all
+# ----------------------------------------------------------------------
+def _channel_items() -> list[dict]:
+    return [
+        {"version": "1.6.0-pre", "prerelease": True, "published": "2026-12-10"},
+        {"version": "1.5.0", "prerelease": False, "published": "2026-12-05"},
+        {"version": "1.4.0", "prerelease": False, "published": "2026-11-01"},
+        {"version": "1.3.0", "prerelease": False, "published": "2026-10-01"},
+    ]
+
+
+def test_channel_stable_only_takes_formal_releases():
+    item = pick_channel_release(_channel_items(), "stable")
+    assert item["version"] == "1.5.0"
+
+
+def test_channel_prerelease_only_takes_prereleases():
+    """prerelease 不是「含正式版」：只取 prerelease == true 的那条。"""
+    item = pick_channel_release(_channel_items(), "prerelease")
+    assert item["version"] == "1.6.0-pre"
+
+
+def test_channel_all_ignores_prerelease_and_uses_publish_time():
+    items = [
+        {"version": "1.6.0-pre", "prerelease": True, "published": "2026-11-01"},
+        {"version": "1.5.0", "prerelease": False, "published": "2026-12-05"},
+    ]
+    assert pick_channel_release(items, "all")["version"] == "1.5.0"
+
+
+def test_channel_returns_none_without_matching_release():
+    assert pick_channel_release([], "stable") is None
+    only_pre = [{"version": "1.6.0-pre", "prerelease": True, "published": ""}]
+    assert pick_channel_release(only_pre, "stable") is None
+
+
+def test_updater_channel_property_accepts_all(qapp, tmp_path):
+    manager = cm.ConfigManager(config_dir=tmp_path, app_mode_root=tmp_path)
+    updater = UpdateManager(manager)
+    try:
+        manager.config["settings"]["updateChannel"] = "all"
+        assert updater.channel == "all"
+        manager.config["settings"]["updateChannel"] = "nonsense"
+        assert updater.channel == "stable"
+    finally:
+        manager.stopWatching()
+
+
+def test_apply_releases_reminds_by_channel(qapp, tmp_path):
+    payload = [
+        {"tag_name": "v1.6.0-pre", "prerelease": True, "assets": _zip_asset(),
+         "published_at": "2026-12-10"},
+        {"tag_name": "v1.5.0", "prerelease": False, "assets": _zip_asset(),
+         "published_at": "2026-12-05"},
+    ]
+    manager = cm.ConfigManager(config_dir=tmp_path, app_mode_root=tmp_path)
+    try:
+        manager.config["settings"]["updateChannel"] = "prerelease"
+        updater = UpdateManager(manager)
+        updater._apply_releases(parse_releases(payload))
+        assert "1.6.0-pre" in updater.message
+        manager.config["settings"]["updateChannel"] = "stable"
+        updater._apply_releases(parse_releases(payload))
+        assert "1.5.0" in updater.message
+    finally:
+        manager.stopWatching()
+
+
+# ----------------------------------------------------------------------
+# 自动更新四档：off / notify / download / install
+# ----------------------------------------------------------------------
+def _auto_updater(tmp_path, mode=None):
+    manager = cm.ConfigManager(config_dir=tmp_path, app_mode_root=tmp_path)
+    if mode is not None:
+        manager.config["settings"]["autoUpdateMode"] = mode
+    return manager, UpdateManager(manager)
+
+
+def _pending_file(manager) -> Path:
+    return manager.config_dir / "updates" / "pending-install.json"
+
+
+def _archive(manager, version: str = "1.3.0") -> Path:
+    archive = manager.config_dir / "updates" / f"RinLauncher-{version}.zip"
+    archive.parent.mkdir(parents=True, exist_ok=True)
+    archive.write_bytes(b"zip")
+    return archive
+
+
+def test_auto_check_property_follows_mode(qapp, tmp_path):
+    manager, updater = _auto_updater(tmp_path)
+    try:
+        for mode, expected in (("off", False), ("notify", True),
+                               ("download", True), ("install", True)):
+            manager.config["settings"]["autoUpdateMode"] = mode
+            assert updater.autoCheck is expected
+    finally:
+        manager.stopWatching()
+
+
+def test_auto_update_mode_property_normalizes(qapp, tmp_path):
+    manager, updater = _auto_updater(tmp_path)
+    try:
+        assert updater.autoUpdateMode == "notify"
+        manager.config["settings"]["autoUpdateMode"] = "nonsense"
+        assert updater.autoUpdateMode == "notify"
+        manager.config["settings"]["autoUpdateMode"] = "install"
+        assert updater.autoUpdateMode == "install"
+    finally:
+        manager.stopWatching()
+
+
+def test_pending_install_roundtrip(qapp, tmp_path):
+    manager, updater = _auto_updater(tmp_path)
+    archive = _archive(manager)
+    try:
+        assert updater.pendingInstallVersion == ""
+        assert updater._save_pending("1.3.0", archive, "sha256:abc")
+        data = json.loads(_pending_file(manager).read_text(encoding="utf-8"))
+        assert data["version"] == "1.3.0"
+        assert data["archive"] == str(archive)
+        assert data["digest"] == "sha256:abc"
+        assert data["savedAt"]
+        assert updater.pendingInstallVersion == "1.3.0"
+        # 源码模式（未打包）不安装，pending 留给真正的安装包。
+        assert updater.installPending() is False
+        assert updater.pendingInstallVersion == "1.3.0"
+        updater._clear_pending()
+        assert updater.pendingInstallVersion == ""
+        assert not _pending_file(manager).exists()
+    finally:
+        manager.stopWatching()
+
+
+def test_pending_install_is_loaded_on_restart(qapp, tmp_path):
+    manager, updater = _auto_updater(tmp_path)
+    archive = _archive(manager)
+    try:
+        updater._save_pending("1.3.0", archive, "")
+        again = UpdateManager(manager)
+        assert again.pendingInstallVersion == "1.3.0"
+    finally:
+        manager.stopWatching()
+
+
+def test_download_mode_saves_pending(qapp, tmp_path):
+    manager, updater = _auto_updater(tmp_path, "download")
+    archive = _archive(manager)
+    try:
+        updater._download_digest = "sha256:abc"
+        updater._apply_download(True, str(archive), True, "1.3.0")
+        assert updater.pendingInstallVersion == "1.3.0"
+        assert "下次启动时安装" in updater.message
+        data = json.loads(_pending_file(manager).read_text(encoding="utf-8"))
+        assert data["digest"] == "sha256:abc"
+        assert data["archive"] == str(archive)
+    finally:
+        manager.stopWatching()
+
+
+def test_install_mode_starts_install_immediately(qapp, tmp_path, monkeypatch):
+    manager, updater = _auto_updater(tmp_path, "install")
+    archive = _archive(manager)
+    calls: list[str] = []
+    monkeypatch.setattr(updater, "installUpdate", lambda: calls.append("install"))
+    try:
+        updater._apply_download(True, str(archive), True, "1.3.0")
+        assert calls == ["install"]
+        # 立即安装不依赖 pending 文件。
+        assert updater.pendingInstallVersion == ""
+    finally:
+        manager.stopWatching()
+
+
+def test_notify_mode_does_not_save_pending(qapp, tmp_path):
+    manager, updater = _auto_updater(tmp_path, "notify")
+    archive = _archive(manager)
+    try:
+        updater._apply_download(True, str(archive), True, "1.3.0")
+        assert updater.pendingInstallVersion == ""
+        assert not _pending_file(manager).exists()
+    finally:
+        manager.stopWatching()
+
+
+def test_broken_pending_file_is_ignored(qapp, tmp_path):
+    manager = cm.ConfigManager(config_dir=tmp_path, app_mode_root=tmp_path)
+    target = _pending_file(manager)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("{not json", encoding="utf-8")
+    try:
+        updater = UpdateManager(manager)
+        assert updater.pendingInstallVersion == ""
+    finally:
+        manager.stopWatching()
+
+
+def test_stage_repair_archive_keeps_single_copy(qapp, tmp_path):
+    manager, updater = _auto_updater(tmp_path)
+    archive = _archive(manager)
+    try:
+        staged = updater._stage_repair_archive(archive)
+        assert staged == manager.config_dir / "updates" / "repair-next.zip"
+        assert staged.read_bytes() == b"zip"
+        # 每次更新覆盖旧的一份，只留一份。
+        archive.write_bytes(b"new-build")
+        updater._stage_repair_archive(archive)
+        assert staged.read_bytes() == b"new-build"
+    finally:
+        manager.stopWatching()
+
+
+# ----------------------------------------------------------------------
+# 离线包确认短语（W3e）
+# ----------------------------------------------------------------------
+def test_risk_phrase_requires_exact_match():
+    from rin_launcher.updater import RISK_PHRASE, matches_risk_phrase
+
+    # 用户拍板的原文，一个字都不能改。
+    assert RISK_PHRASE == "我确认执行并自担风险"
+    assert matches_risk_phrase(RISK_PHRASE)
+    # 只允许首尾空白：粘贴时多一个换行不算绕过。
+    assert matches_risk_phrase(f"  {RISK_PHRASE}\n")
+    # 包含 / 多一个字符 / 中间多空格都不通过。
+    assert not matches_risk_phrase("请" + RISK_PHRASE)
+    assert not matches_risk_phrase(RISK_PHRASE + "！")
+    assert not matches_risk_phrase("我确认执行 并自担风险")
+    assert not matches_risk_phrase("我确认执行并自担风险吗")
+    assert not matches_risk_phrase("")
+
+
+def test_risk_phrase_is_exposed_to_qml(qapp, tmp_path):
+    manager, updater = _auto_updater(tmp_path)
+    try:
+        assert updater.riskPhrase == "我确认执行并自担风险"
+    finally:
+        manager.stopWatching()
+
+
+def test_install_update_file_requires_frozen(qapp, tmp_path):
+    manager, updater = _auto_updater(tmp_path)
+    archive = _archive(manager)
+    errors: list[str] = []
+    updater.notify.connect(lambda message, _severity: errors.append(message))
+    try:
+        assert updater.installUpdateFile(str(archive)) is False
+        assert any("源码模式" in message for message in errors)
+    finally:
+        manager.stopWatching()

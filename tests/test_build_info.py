@@ -1,7 +1,7 @@
 """构建信息与环境版本字符串：关于页的数据源。
 
 QML 侧直接 ``getRuntimeInfo().buildInfo["键名"]``，字段名是契约 —— 改名或
-漏键会让关于页那一块整片空白。这里钉三件事：十二个键一个不漏、manifest
+漏键会让关于页那一块整片空白。这里钉三件事：十三个键一个不漏、manifest
 里的 ``build`` 对象原样透传、源码模式拿不到 manifest 时的回退值。
 """
 
@@ -20,6 +20,7 @@ FIELDS = (
     "commitAuthor",
     "buildTime",
     "runner",
+    "buildOs",
     "python",
     "pyside6",
     "nuitka",
@@ -183,3 +184,94 @@ def test_getRuntimeInfo带出两个新字段(qapp, tmp_path, monkeypatch):
     assert info["osVersion"] == "Windows 测试版(Build 1.2)"
     assert set(build_info.BUILD_FIELDS) <= set(info["buildInfo"])
     assert info["buildInfo"]["version"] == __version__
+
+
+# ── 构建系统（buildOs）───────────────────────────────────────────
+# 字段由 scripts/build_manifest.py 采集：CI 读 ImageOS / RUNNER_OS 映射成
+# 人类可读名，本地查 Win32_OperatingSystem.Caption。映射不到就退回平台真值，
+# 本地查不到给占位符 —— 构建不能因为这一项挂掉。
+
+
+def test_buildOs缺字段时回退到破折号(tmp_path):
+    (tmp_path / "install-manifest.json").write_text(
+        json.dumps({"build": {"version": "1.2.11-pre"}}), encoding="utf-8")
+
+    assert build_info.build_info(tmp_path)["buildOs"] == build_info.FALLBACK
+
+
+def test_buildOs由manifest原样带出(tmp_path):
+    (tmp_path / "install-manifest.json").write_text(
+        json.dumps({"build": {
+            "version": "1.2.11-pre",
+            "buildOs": "Microsoft Windows 11 教育版",
+        }}), encoding="utf-8")
+
+    assert build_info.build_info(tmp_path)["buildOs"] == "Microsoft Windows 11 教育版"
+
+
+def test_构建系统映射表覆盖三种Windows镜像(monkeypatch):
+    from scripts import build_manifest
+
+    for image, expected in (
+        ("win22", "Microsoft Windows Server 2022 Datacenter"),
+        ("win19", "Microsoft Windows Server 2019 Datacenter"),
+        ("win25", "Microsoft Windows Server 2025 Datacenter"),
+    ):
+        monkeypatch.setenv("GITHUB_ACTIONS", "true")
+        monkeypatch.setenv("ImageOS", image)
+        assert build_manifest._build_os() == expected, image
+
+
+def test_构建系统映射不到时退回平台真值(monkeypatch):
+    from scripts import build_manifest
+
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("ImageOS", "macos14")
+    monkeypatch.setattr(build_manifest.platform, "platform", lambda: "Darwin-测试")
+
+    assert build_manifest._build_os() == "Darwin-测试"
+
+
+def test_构建系统本地取Windows版本名(monkeypatch):
+    from scripts import build_manifest
+
+    for name in ("GITHUB_ACTIONS", "ImageOS", "RUNNER_OS"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(build_manifest, "_windows_caption",
+                        lambda: "Microsoft Windows 11 教育版")
+
+    assert build_manifest._build_os() == "Microsoft Windows 11 教育版"
+
+
+def test_构建系统本地查不到时给占位符(monkeypatch):
+    from scripts import build_manifest
+
+    for name in ("GITHUB_ACTIONS", "ImageOS", "RUNNER_OS"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(build_manifest, "_windows_caption", lambda: "")
+
+    assert build_manifest._build_os() == build_manifest.UNKNOWN
+
+
+def test_runner在CI与本地两种取值(monkeypatch):
+    from scripts import build_manifest
+
+    monkeypatch.delenv("ImageOS", raising=False)
+    monkeypatch.delenv("RUNNER_OS", raising=False)
+    assert build_manifest._runner() == "local"
+
+    monkeypatch.setenv("ImageOS", "win22")
+    assert build_manifest._runner() == "GitHub Actions win22"
+
+    monkeypatch.delenv("ImageOS")
+    monkeypatch.setenv("RUNNER_OS", "Windows")
+    assert build_manifest._runner() == "GitHub Actions Windows"
+
+
+def test_collect_build写入buildOs(tmp_path, monkeypatch):
+    from scripts import build_manifest
+
+    monkeypatch.setattr(build_manifest, "_build_os", lambda: "测试系统")
+    info = build_manifest.collect_build(tmp_path, "1.2.11-pre")
+
+    assert info["buildOs"] == "测试系统"

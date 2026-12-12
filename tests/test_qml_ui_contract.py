@@ -115,16 +115,41 @@ def test_buildInfo取不到时整组隐藏():
 
 # ── 4. 鸣谢页 ───────────────────────────────────────────────────
 
-def test_鸣谢页三项与四个许可证入口():
+def test_鸣谢页三张项目卡片带官网与许可证():
     assert _exists("pages", "settings", "AcknowledgementSettingsPage.qml"), "鸣谢内容页还没建"
     assert _exists("pages", "settings", "AcknowledgementPage.qml"), "鸣谢包装页还没建"
     text = _qml("pages", "settings", "AcknowledgementSettingsPage.qml")
     for name in ("MiSans", "RinUI", "Lawnicons"):
         assert name in text, f"鸣谢页缺 {name}"
-    # 四个入口由 licenses 数组驱动，键名与后端 LICENSE_FILES 对齐。
+    # 每张卡片补了官网与许可证键；键名必须与后端 LICENSE_FILES 对齐，
+    # QML 侧改名不会报错，只会静默打开失败。
+    for url in ("https://hyperos.mi.com/font/", "https://ui.rinlit.cn",
+                "https://github.com/LawnchairLauncher/lawnicons"):
+        assert url in text, f"鸣谢页缺官网 {url}"
+    for key in ("misans", "rinui", "lawnicons"):
+        assert f'"key": "{key}"' in text, f"credits 数组缺 {key}"
     assert "ConfigManager.openLicense(modelData.key)" in text, "许可证入口没接 openLicense"
-    for key in ("rinlauncher", "rinui", "lawnicons", "misans"):
-        assert f'"key": "{key}"' in text, f"licenses 数组缺 {key}"
+    assert "Qt.openUrlExternally(modelData.url)" in text, "官网按钮没接 url"
+
+
+def test_鸣谢页保留本项目许可证与页底三行():
+    text = _qml("pages", "settings", "AcknowledgementSettingsPage.qml")
+
+    # 独立的「本项目许可证」卡片：一行 MIT + 一个打开全文的按钮。
+    assert 'title: qsTr("本项目许可证")' in text
+    assert 'label: "Rin Launcher"' in text
+    assert 'description: "MIT"' in text
+    assert 'ConfigManager.openLicense("rinlauncher")' in text, "本项目许可证没接 openLicense"
+    # 旧的四行「许可证」分组整块删掉：卡片上不再显示许可证文本标签，
+    # 「在本项目」那种角色说明也不要了。
+    assert "readonly property var licenses" not in text, "旧的 licenses 数组还在"
+    assert '"role"' not in text, "鸣谢卡片还留着角色说明"
+    # 页底三行是独立 Text（不是一整块），左对齐；❤️ 用原字符而不是 emoji 图片。
+    for line in ("在此一并感谢为本项目提供灵感、技术和资金支持的朋友！",
+                 "RinLauncher，由 yixuan0826 和 DeepSeek 用❤️编写",
+                 "如果您觉得本项目用着还不错，还望 GitHub 上点亮 Star，谢谢！"):
+        assert line in text, f"页底缺「{line}」"
+    assert "其他依赖：pycaw" in text, "其他依赖的说明丢了"
 
 
 # ── 5. 缩放开关 ─────────────────────────────────────────────────
@@ -144,3 +169,47 @@ def test_启动台圆角半径向窗口region暴露():
     assert "radius: compact.surfaceRadius" in text, "卡片圆角没跟 surfaceRadius 走"
     assert "regionRadiusChanged" in text, "surfaceRadius 变化没有对外信号"
     assert "_update_compact_region" in text, "没写清 Python 侧的 region 依赖"
+
+
+# ── 7. 小窗存储卡：U 盘名两行、三张卡等高 ───────────────────────
+
+def test_U盘卡名称两行且卡片高度自适应():
+    text = _qml("components", "CompactStorageRow.qml")
+
+    # U 盘名常常比卡片还宽：两行标题的写法照 CompactTile 抄，长单词照样能断。
+    assert "wrapMode: Text.WrapAtWordBoundaryOrAnywhere" in text, "U 盘名没开两行"
+    assert "maximumLineCount: 2" in text, "U 盘名没限制在两行"
+    assert "elide: Text.ElideRight" in text, "第二行溢出没有省略号"
+    assert "lineHeightMode: Text.FixedHeight" in text, "两行行高没有钉死"
+    assert "lineHeight: root.nameLineHeight" in text, "行高没跟主题 token 走"
+    # 占用信息那行仍是单行。
+    assert "elide: Text.ElideMiddle" in text, "占用信息被改了换行"
+    # 三张卡（固定存储 / U 盘 / 遗留路径）共用同一个高度，不能只有 U 盘卡变高。
+    assert text.count("height: root.cardHeight") == 3, "三张卡片没有共用 cardHeight"
+    # 高度不再是死值 66：按「名称两行 + 占用信息 + 占用条」算，再与旧值取大。
+    assert "readonly property int cardHeight: Math.max(" in text, "cardHeight 还是死值"
+    assert re.search(r"implicitHeight:[^=]{0,200}root\.cardHeight", text), "容器高度没跟着卡片长高"
+
+
+# ── 8. 构建信息：本地构建警示卡与 buildOs ──────────────────────
+
+def test_本地构建把CICD卡换成警示卡():
+    text = _qml("components", "BuildInfoSection.qml")
+
+    assert "isLocalBuild" in text, "没有本地构建判断"
+    # 警示卡：caution 系配色 + 警告图标 + 去官方 Releases 的入口。
+    assert "ic_fluent_warning_20_regular" in text, "警示卡没有警告图标"
+    assert "systemCautionColor" in text, "警示卡没用 caution 配色"
+    assert "https://github.com/yixuan0826/RinLauncher/releases/latest" in text
+    assert "非官方分发版本，请到 GitHub Releases 下载官方构建以确保使用安全" in text
+    # CI 构建的卡片内容保持原样，只在本地构建时让位。
+    assert "visible: section.hasCiRun && !section.isLocalBuild" in text, "CI/CD 卡没按构建类型隐藏"
+
+
+def test_构建系统显示buildOs且runner单独一行():
+    text = _qml("components", "BuildInfoSection.qml")
+
+    assert 'section.field("buildOs")' in text, "构建系统没接 buildOs"
+    assert 'section.field("runner")' in text, "runner 丢了"
+    assert text.index('field("buildOs")') < text.index('field("runner")'), \
+        "buildOs 应排在 runner 之前"

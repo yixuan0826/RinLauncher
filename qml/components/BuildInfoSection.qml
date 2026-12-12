@@ -7,9 +7,9 @@ import "../components"
 
 // 「构建信息」：构建期写进 install-manifest.json 的一组字段。
 //
-// 排版照 Inkeys 的「自动构建详情信息」：顶部两个可点击的链接卡片，下面一块
-// 左对齐单列、等宽、空行分组的纯文本。字段区不套外层卡片，避免卡片套卡片。
-// buildInfo 整个取不到时整组隐藏，不留空行。
+// 排版照 Inkeys 的「自动构建详情信息」：顶部两个可点击的链接卡片（本地构建时
+// CI/CD 那张换成警示卡），下面一块左对齐单列、等宽、空行分组的纯文本。字段区
+// 不套外层卡片，避免卡片套卡片。buildInfo 整个取不到时整组隐藏，不留空行。
 ColumnLayout {
     id: section
 
@@ -27,6 +27,8 @@ ColumnLayout {
     // 本地构建没有，但两者的构建字段都是真值。
     readonly property string buildType: String(buildInfo.buildType || "")
     readonly property bool isDevBuild: buildType === "dev"
+    // 用户本地打的包没有 CI run 链接，也没有官方分发保证：顶部第一张卡要换成警示。
+    readonly property bool isLocalBuild: buildType === "local"
     readonly property string buildTypeLabel: {
         switch (buildType) {
         case "ci":
@@ -40,6 +42,10 @@ ColumnLayout {
     }
 
     readonly property string repoUrl: "https://github.com/yixuan0826/RinLauncher"
+    readonly property string releasesUrl:
+        "https://github.com/yixuan0826/RinLauncher/releases/latest"
+    // 警示卡配色：caution 令牌深浅主题各有一套（本地构建提示不能写死颜色）。
+    readonly property color cautionColor: Theme.currentTheme.colors.systemCautionColor
 
     // 缺字段时给一个统一的占位符，不让整行变成 "标签: "。
     function field(key) {
@@ -59,7 +65,8 @@ ColumnLayout {
         qsTr("构建提交者: %1").arg(section.field("commitAuthor")),
         qsTr("构建时间: %1").arg(section.field("buildTime")),
         "",
-        qsTr("构建系统: %1").arg(section.field("runner")),
+        qsTr("构建系统: %1").arg(section.field("buildOs")),
+        qsTr("构建环境: %1").arg(section.field("runner")),
         qsTr("程序版本: %1").arg(section.field("version")),
         qsTr("文件版本: %1").arg(section.field("fileVersion")),
         "",
@@ -72,7 +79,7 @@ ColumnLayout {
     Layout.fillWidth: true
     spacing: 12
     // 源码直接跑（dev）没有构建可言，整组隐藏；本地打包虽然有 manifest，
-    // 但没有 CI run 链接，照样显示字段、只是不出 CI/CD 卡片。
+    // 但没有 CI run 链接，照样显示字段，顶部那张卡换成「本地构建」警示。
     visible: section.hasBuildInfo && !section.isDevBuild
 
     ZoneHeader {
@@ -87,7 +94,7 @@ ColumnLayout {
         Layout.fillWidth: true
         Layout.preferredHeight: 72
         hoverable: false
-        visible: section.hasCiRun
+        visible: section.hasCiRun && !section.isLocalBuild
         color: ciMouse.containsMouse
             ? Theme.currentTheme.colors.controlSecondaryColor
             : Theme.currentTheme.colors.cardColor
@@ -140,6 +147,71 @@ ColumnLayout {
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
             onClicked: Qt.openUrlExternally(section.buildInfo.ciRunUrl)
+        }
+    }
+
+    // ── 本地构建：不是官方分发的包，提醒去 Releases 拿官方构建 ──
+    Frame {
+        id: localCard
+        Layout.fillWidth: true
+        Layout.preferredHeight: 72
+        hoverable: false
+        visible: section.isLocalBuild
+        // 低 alpha 的 caution 底 + 同色描边：深浅主题下都读得出来是警示，
+        // 又不会像整块纯色那样刺眼。
+        color: Qt.rgba(section.cautionColor.r, section.cautionColor.g,
+                       section.cautionColor.b,
+                       localMouse.containsMouse ? 0.18 : 0.10)
+        border.width: 1
+        border.color: section.cautionColor
+
+        RowLayout {
+            anchors.fill: parent
+            anchors.leftMargin: 16
+            anchors.rightMargin: 16
+            spacing: 12
+
+            AppIcon {
+                Layout.alignment: Qt.AlignVCenter
+                iconKey: "ic_fluent_warning_20_regular"
+                iconSize: 20
+                tint: section.cautionColor
+            }
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                Layout.alignment: Qt.AlignVCenter
+                spacing: 2
+
+                Text {
+                    color: Theme.currentTheme.colors.textColor
+                    text: qsTr("本地构建")
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    wrapMode: Text.NoWrap
+                    elide: Text.ElideRight
+                    typography: Typography.Caption
+                    color: Theme.currentTheme.colors.textSecondaryColor
+                    text: qsTr("非官方分发版本，请到 GitHub Releases 下载官方构建以确保使用安全")
+                }
+            }
+
+            AppIcon {
+                Layout.alignment: Qt.AlignVCenter
+                iconKey: "ic_fluent_chevron_right_20_regular"
+                iconSize: 16
+                tint: Theme.currentTheme.colors.textSecondaryColor
+            }
+        }
+
+        MouseArea {
+            id: localMouse
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: Qt.openUrlExternally(section.releasesUrl)
         }
     }
 

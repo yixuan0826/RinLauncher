@@ -2,7 +2,8 @@
 
 许可证内容不许自己编：RinLauncher 用仓库根 ``LICENSE``，RinUI 用 pip 包里
 随包的 MIT 原文，LawnIcons 用仓库内已 vendor 的 Apache-2.0 原文，MiSans 用
-字体目录里的授权声明。这几条都是「从哪抄」的锚点，抄错版本就等于改授权。
+官方发布的《MiSans 字体知识产权许可协议》PDF。这几条都是「从哪抄」的锚点，
+抄错版本就等于改授权。
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ NAMES = (
     "LICENSE-RinLauncher.txt",
     "LICENSE-RinUI.txt",
     "LICENSE-LawnIcons.txt",
-    "LICENSE-MiSans.txt",
+    "LICENSE-MiSans.pdf",
 )
 
 
@@ -43,11 +44,21 @@ def test_LawnIcons许可证是上游Apache2原文():
     assert "Version 2.0" in text
 
 
-def test_MiSans许可证搬到了新位置():
-    text = (LICENSE_DIR / "LICENSE-MiSans.txt").read_text(encoding="utf-8")
-    assert "MiSans" in text
-    # 搬家而不是复制：字体目录别留副本，否则两份会各自漂移。
+def test_MiSans许可证是官方PDF():
+    path = LICENSE_DIR / "LICENSE-MiSans.pdf"
+    assert path.is_file(), "MiSans 许可证应为官方 PDF"
+    assert path.suffix.lower() == ".pdf", f"MiSans 许可证后缀不对：{path.name}"
+    # 官方 PDF 自带文件头；读到别的说明拿错了文件。
+    assert path.read_bytes().startswith(b"%PDF-"), "MiSans 许可证不是有效的 PDF"
+    # 旧版随包的是纯文本声明；换成官方 PDF 后不能再留副本，否则两份会各自漂移。
+    assert not (LICENSE_DIR / "LICENSE-MiSans.txt").exists(), "旧的 MiSans 文本许可证还留着"
     assert not (ROOT / "assets" / "fonts" / "LICENSE-MiSans.txt").exists()
+
+
+def test_LICENSE_FILES的misans指向PDF():
+    from rin_launcher.config_manager import LICENSE_FILES
+
+    assert LICENSE_FILES["misans"] == "LICENSE-MiSans.pdf"
 
 
 class _FakeDesktop:

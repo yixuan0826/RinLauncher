@@ -40,6 +40,7 @@ BUILD_FIELDS = (
     "commitAuthor",
     "buildTime",
     "runner",
+    "buildOs",
     "python",
     "pyside6",
     "nuitka",
@@ -106,7 +107,7 @@ def _read_json_text(path: Path) -> str:
 
 
 def build_info(app_dir: Path | None = None) -> dict[str, str]:
-    """补全十二个字段的构建信息；manifest 缺什么就逐键回退。"""
+    """补全十三个字段的构建信息；manifest 缺什么就逐键回退。"""
     build = read_manifest_build(app_dir)
     info = {key: build.get(key, FALLBACK) for key in BUILD_FIELDS}
     info["version"] = build.get("version") or APP_VERSION

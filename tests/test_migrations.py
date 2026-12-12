@@ -123,3 +123,47 @@ settings:
     assert "compactAcrylic" not in on_disk
     assert "updateChannel:" in on_disk
     assert "autoCheckUpdates:" in on_disk
+
+
+# ── 自动更新四档（W3b） ───────────────────────────────────────────
+
+def test_auto_check_false_migrates_to_off(qapp, tmp_path):
+    manager = _load_with(tmp_path, "settings:\n  autoCheckUpdates: false\n")
+    # 只有旧布尔键：关 = 不检查。
+    assert manager.config["settings"]["autoUpdateMode"] == "off"
+    # 保留键同步成派生值，main.py 仍按它决定启动时要不要检查。
+    assert manager.config["settings"]["autoCheckUpdates"] is False
+
+
+def test_auto_check_true_migrates_to_notify(qapp, tmp_path):
+    manager = _load_with(tmp_path, "settings:\n  autoCheckUpdates: true\n")
+    assert manager.config["settings"]["autoUpdateMode"] == "notify"
+
+
+def test_explicit_auto_update_mode_wins_over_legacy_bool(qapp, tmp_path):
+    manager = _load_with(
+        tmp_path,
+        "settings:\n  autoUpdateMode: install\n  autoCheckUpdates: false\n")
+    assert manager.config["settings"]["autoUpdateMode"] == "install"
+
+
+def test_bogus_auto_update_mode_falls_back_to_notify(qapp, tmp_path):
+    manager = _load_with(tmp_path, "settings:\n  autoUpdateMode: sometimes\n")
+    assert manager.config["settings"]["autoUpdateMode"] == "notify"
+
+
+def test_set_auto_update_mode_and_legacy_wrapper(qapp, tmp_path):
+    manager = _load_with(tmp_path, "settings: {}\n")
+    try:
+        assert manager.setAutoUpdateMode("download")
+        assert manager.config["settings"]["autoUpdateMode"] == "download"
+        # 旧接口保留成薄包装：enabled → notify / off。
+        assert manager.setAutoCheckUpdates(False)
+        assert manager.config["settings"]["autoUpdateMode"] == "off"
+        assert manager.setAutoCheckUpdates(True)
+        assert manager.config["settings"]["autoUpdateMode"] == "notify"
+        # 非法值归一化到 notify，不落盘坏值。
+        assert manager.setAutoUpdateMode("bogus")
+        assert manager.config["settings"]["autoUpdateMode"] == "notify"
+    finally:
+        manager.stopWatching()
