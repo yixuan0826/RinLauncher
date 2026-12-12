@@ -225,7 +225,10 @@ def main() -> int:
 
         # ── 拼音搜索：输入首字母看结果条数 ──
         search_field = editor.root_window.findChild(QObject, "slotSearchField")
-        page = editor.root_window.findChild(QObject, "LauncherSettingsPage")
+        # objectName 是 camelCase 的 "launcherSettingsPage"；这里以前写成首字母
+        # 大写的 "LauncherSettingsPage"，findChild 永远返回 None，导致下面
+        # report["search"] 从来没被填过 —— 搜索这块的验收一直是空跑。
+        page = editor.root_window.findChild(QObject, "launcherSettingsPage")
         report["search_field_found"] = search_field is not None
         if search_field is not None and page is not None:
             # pz = 「配置」；首字母能命中「配置目录」「重载配置」之类的槽位。

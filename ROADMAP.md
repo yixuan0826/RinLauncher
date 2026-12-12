@@ -2,13 +2,41 @@
 
 > 复盘于 2026-10-16（v1.0.0 之后）。按「先基建、后功能、再发布级」推进；
 > 已完成的条目直接从清单移除，逐版本历史见 `CHANGELOG.md` 与 git log。
-> 当前开发线：**1.2.10-pre（Remielle / 1.3.0 预发布）**。1.3.0 仍是目标，
-> 但 1.2.8 之后 1.2.9 / 1.2.10 又各补了一轮功能与修复，稳定版收口顺延。
+> 当前开发线：**1.2.11-pre（Remielle / 1.3.0 预发布）**。1.3.0 仍是目标，
+> 但 1.2.8 之后 1.2.9 / 1.2.10 / 1.2.11 又各补了一轮功能与修复，稳定版收口顺延。
 > 发布形态与 1.3.0 的退出标准见本文末「发布级」。
 
 ## 已完成
 
 只留对后续开发还有约束力的结论，逐版本明细见 `CHANGELOG.md`。
+
+**1.2.11-pre（2026-12-12）**
+
+- [x] 三个窗口共享同一个 QML 引擎（`shared_engine=True`）：本机 offscreen 实测依次
+      创建 小窗 / 编辑 / 设置的总耗时 3696 → 1449 ms（编辑窗口 2334 → 840 ms，
+      设置窗口 1129 → 306 ms），另在启动 10 s / 14 s 后错开预热两个窗口
+- [x] Win10 小窗圆角真正生效：`_window_backdrop()` 的 Win10 分支提到 compact 判断
+      **之前**（此前每次 `show_compact()` 都会把刚降级掉的 Acrylic 铺回去，
+      1.2.10 的修复在真机上等于没生效）；新增 `effects.disable_dwm_frame()`
+      去掉 DWM 非客户区边框；Win10 上卡片强制不透明、透明度设置停用并给说明
+- [x] 托盘菜单改走信号（`TrayMenuBridge`）而不是 `QMetaObject.invokeMethod`；
+      右键加 `QMenu.aboutToShow` 第二路径；浮层窗口从 `Qt.Popup` 改成 `Qt.Tool`；
+      启动日志记 `elevated`，用来判断是不是 UIPI 拦了托盘点击消息
+- [x] 更新通道三档（`stable` / `prerelease` / `all`）与自动更新四档
+      （`off` / `notify` / `download` / `install`）；`download` 档把待安装状态
+      持久化到 `updates/pending-install.json`
+- [x] 修复机制收成一份 `repair.zip`：安装校验通过后落在安装目录，
+      `repair.ps1 -Restore` 从它解压覆盖（保留 `data/`）；`backup-*` 与
+      `restore-backup.ps1` 整体下线
+- [x] 新增 `rin_launcher/cleanup.py` 与 autoclean 入口（存储页、恢复窗口）：
+      清 PyInstaller 时代的 `_internal/`、旧备份目录、更新残留与缩略图缓存，
+      先算可释放空间再确认
+- [x] 鸣谢页退回「左简介 + 右官网 / 许可证」版式，MiSans 许可换成官方 PDF，
+      页底补三行致谢；构建信息在本地构建时显示警示卡，并新增「构建系统」字段
+      （CI 从 `ImageOS` 映射，本地读 Windows Caption）
+- [x] 日志每次启动写 banner 与分段耗时，退出时输出告警计数；
+      `verify_ui.py` 修掉 `LauncherSettingsPage` / `launcherSettingsPage`
+      大小写不一致导致搜索验收一直空跑的问题
 
 **1.2.10-pre（2026-12-09）**
 

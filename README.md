@@ -4,33 +4,22 @@
 > 自启动等功能会接触系统，请自行评估风险后使用。
 
 基于 **RinUI（PySide6 + QML）** 的 Windows 桌面启动台：常驻右下角的小窗负责「点一下
-即可」，编辑与设置各自独立成窗。当前 **1.2.10-pre**（**Remielle**）是 1.3.0 的 Nuitka 预发布
+即可」，编辑与设置各自独立成窗。当前 **1.2.11-pre**（**Remielle**）是 1.3.0 的 Nuitka 预发布
 验证版（Python 3.15 / RinUI 0.5.0 / PySide6 6.12），变更见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 功能
 
 | | |
 | --- | --- |
-| 🪟 **常驻小窗** | 云母桌面挂件，Win11 圆角（`windowRadius`，当前 7px），固定右下角、沉底、不抢焦点；Win10 用 `SetWindowRgn` 裁同样的圆角 |
-| 🧩 **槽位与菜单** | 2 × 5 双行面板（最多 10 格）+ 存储区，每格可设文件 / 命令 / 网址 / 按键 / UWP，条目级 UAC 与提权前确认；右键快捷方式运行 / 管理员运行 / 编辑，存储卡打开 / 编辑，U 盘卡打开 / 刷新；「更多」里有设置、重启、提权重启、隐藏与退出 |
-| 💽 **存储与控制** | 固定到文件夹或整块磁盘，磁盘显示卷标；U 盘是内置卡片并自动检测。音量 / Wi-Fi / 热点每 2 秒与系统同步 |
+| 🪟 **常驻小窗** | 桌面挂件：固定右下角、沉底、不抢焦点。Win11 用系统圆角与亚克力；Win10 走不透明卡片 + 窗口裁剪区出圆角 |
+| 🧩 **槽位与菜单** | 2 × 5 双行面板（最多 10 格）+ 存储区，每格可设文件 / 命令 / 网址 / 按键 / UWP，条目级 UAC 与提权前确认；右键快捷方式运行 / 管理员运行 / 编辑，「更多」里有设置、重启、隐藏与退出 |
+| 💽 **存储与控制** | 固定到文件夹或整块磁盘并显示卷标；U 盘自动检测。音量 / Wi-Fi / 热点每 2 秒与系统同步 |
 | 🚀 **开始菜单导入** | 普通 / UWP / WSA / WSL 合并列表；UWP 从包清单、WSA 从 `IconLocation` 取真实图标 |
-| ⚡ **冷启动与节能** | winrt / pycaw / watchdog 延迟导入，托盘与热键让首帧先出现；后台轮询走 EcoQoS，界面 / 热键 / 按键回放不降频 |
-| 🔄 **更新与备份** | 稳定 / 预发布双通道提醒，任选版本安装，镜像测速、sha256 与 `install-manifest.json` 校验，失败回滚；手动备份永久保留，另每 7 天自动备份、留最近 8 份 |
-| 🛡 **恢复模式** | 独立进程：主程序退出，只剩恢复窗口；安全 / 诊断模式、恢复备份、重置与清理；附 `repair.ps1` |
-| 🔔 **通知与搜索** | 通知按类别选渠道（应用内 / 托盘气泡 / 原生 Toast）；编辑页支持中文、全拼与首字母 |
-| ⌨️ **按键与图标** | 录制或编辑组合键、长按，兼容中日韩输入法；图标取 Fluent / Lawnicons / 自定义 / exe·dll·lnk·UWP 包清单 |
+| 🔄 **更新与修复** | 通道三档（正式版 / 预览版 / 全部）、自动更新四档（关闭 / 仅通知 / 下载待装 / 立即装）；镜像测速、sha256 与 `install-manifest.json` 校验。装完在安装目录留一份 `repair.zip`，程序起不来也能自己修 |
+| 🛡 **恢复与清理** | 恢复模式是独立进程（主程序退出，只剩恢复窗口）：安全 / 诊断模式、恢复备份、重置配置；autoclean 清理旧框架遗留、更新残留与缩略图缓存 |
+| 🔔 **通知与输入** | 通知按类别选渠道（应用内 / 托盘气泡 / 原生 Toast）；编辑页支持中文、全拼与首字母；可录制组合键与长按，兼容中日韩输入法；图标取 Fluent / Lawnicons / 自定义 / exe·dll·lnk·UWP 包清单 |
 
 ---
-
-## 界面与操作
-
-- **设置**：通用、个性化、窗口、通知、更新、备份、存储、关于八类，左侧分类栏可折叠。
-- **开始菜单导入**：编辑窗口标题栏或槽位编辑器里进入，四类应用合并成一张列表，搜索后多选添加。
-- **托盘与热键**：托盘可显示 / 隐藏、打开编辑或设置、配置目录、重载、退出；默认热键 `Ctrl+Space`，编辑 / 设置窗口关闭时只收起自己。
-- **恢复模式**：小窗「更多」、托盘菜单、设置 → 存储与更新都能进入，也可用 `--recovery` 启动。
-  它**不是**弹窗：主程序退出，重启到只加载恢复窗口的独立进程，小窗、托盘、全局热键与系统
-  轮询都不启动，关掉窗口就退出程序。
 
 ## 快速开始
 
@@ -55,23 +44,25 @@ python scripts/build_nuitka.py --upx        # 有 MSVC（CI / 正式构建）
 python scripts/build_nuitka.py --zig --upx  # 没有 MSVC 时用 Nuitka 自带 Zig
 ```
 
-产物是 `dist/RinLauncher/`（exe + qml / assets / RinUI / Qt 运行库），CI 生成
-`RinLauncher.zip`；构建脚本会裁掉 WebEngine、3D、Charts、OpenGL 等未使用模块。
+产物是 `dist/RinLauncher/`，CI 生成 `RinLauncher.zip`；构建脚本会裁掉 WebEngine、3D、
+Charts、OpenGL 等未使用模块。只发布便携 zip，不提供安装器；未签名产物的 SmartScreen
+提示属预期 —— 点「更多信息」→「仍要运行」即可。发布页同时给出 zip 的 SHA-256，
+不放心二进制时也可以按上面的方式从源码运行。
 
-1.2.10-pre 只发布便携 zip，不提供安装器；未签名产物的 SmartScreen 提示属预期。
-首次运行时 Windows 会显示「已保护你的电脑」：点「更多信息」→「仍要运行」即可。
-发布页同时给出 `RinLauncher.zip` 的 SHA-256，可自行核对下载内容；
-不放心二进制时，也可以克隆仓库按源码运行（见下方「快速开始」）。
+## 更新与修复
 
----
-
-## 更新与备份
-
-- **更新**：稳定版取 Latest、测试版取最新 Pre-Release，包名固定 `RinLauncher.zip`。下载后点「安装
-  并重启」，脚本等进程退出、覆盖并保留 `data/`；镜像可切 GitHub / ghfast / ghproxy 并测速。
+- **通道**：正式版只提醒非预发布版本，预览版只提醒预发布版本，接收全部则按发布时间取
+  最新。版本列表始终包含全部版本，手动选版本（含回滚）不受通道影响。
+- **自动更新**：关闭 / 仅通知 / 下载更新（下次启动时安装）/ 下载并立即安装。镜像可切
+  GitHub / ghfast / ghproxy 并测速。
+- **修复**：每次更新成功后，这次用的 zip 会留成安装目录里的 `repair.zip`（只留一份）。
+  程序起不来时直接双击或在命令行跑 `repair.ps1 -Restore`，它解压覆盖程序文件、保留
+  `data/`，不需要主程序配合。手动选本地包安装前要逐字输入确认短语。
+- **清理**：设置 → 存储、恢复窗口各有一个 autoclean 入口，先算出可释放空间再确认。
 - **备份**：手动备份不清理；自动备份默认每 7 天一次、保留最近 8 份，间隔与份数可改。
   恢复前自动保存当前配置，每次写盘前额外保留 10 份 `config.yaml.bak.*` 兜底。
-- **日志**：`data/logs/log-<年月日>.txt`（如 `log-261026.txt`）保留 30 天，「设置 → 存储」可导出或清理。
+- **日志**：`data/logs/log-<年月日>.txt` 保留 30 天，每次启动有分隔 banner 与分段耗时，
+  「设置 → 存储」可导出或清理。
 
 ## 配置
 
@@ -82,23 +73,22 @@ version: 3
 launcher:
   slots:
     - {kind: action, row: 0, label: 记事本, action: {type: file, target: notepad.exe}}
-  storagePath: ""          # 空 = 用户主目录；盘根显示卷标
+  storagePath: ""            # 空 = 用户主目录；盘根显示卷标
 settings:
-  theme: system            # system | light | dark
-  accentColorMode: system  # system | custom
-  accentColor: "#0078d4"   # accentColorMode=custom 时生效
-  tileSize: medium         # small | medium | large
-  windowScale: 1.0         # 0.8 – 1.4
+  theme: system              # system | light | dark
+  accentColorMode: system    # system | custom
+  accentColor: "#0078d4"     # accentColorMode=custom 时生效
+  tileSize: medium           # small | medium | large
+  windowScale: 1.0           # 0.8 – 1.4
   globalHotkey: "Ctrl+Space"
-  startupMode: off         # off | normal | admin
-  updateChannel: stable    # stable | prerelease
+  startupMode: off           # off | normal | admin
+  updateChannel: stable      # stable | prerelease | all
+  autoUpdateMode: notify     # off | notify | download | install
 ```
 
 槽位 `kind`：`action` / `tool` / `path`，`row` 0 = 面板、1 = 存储区；U 盘卡片固定显示
 在存储区，不占槽位。内置 key：`launcherPage` `settings` `configFolder` `configFile`
 `reload` `elevate` `hide` `quit`。旧版 `apps` / `tools` / `keymouse` 读取时自动迁移。
-
----
 
 ## 动作类型与按键
 
@@ -111,30 +101,27 @@ settings:
 | `keyboard` | keyboard_steps | 按顺序回放按键 / 等待 |
 
 按键步骤：`{type: key, key: "ctrl+c", action: click|press|release, duration: 0.1}` 或
-`{type: wait, duration: 0.5}`；有 `vk` 时优先按虚拟键码回放，中日韩输入法下可打印字符走 `WM_CHAR`
-注入。**占位符**：`{appdir}` `{configdir}` `{homedir}` `{tempdir}` `{desktop}` `{documents}`
-`{downloads}`，`~` 与环境变量同样展开。**图标**：`ic_fluent_*`、`lawnicons:*`、`file:<路径>`、
-空串（占位），扩充用 `python scripts/vendor_lawnicons.py --source <svg 目录>`。
-
----
+`{type: wait, duration: 0.5}`；有 `vk` 时优先按虚拟键码回放，中日韩输入法下可打印字符走
+`WM_CHAR` 注入。**占位符** `{appdir}` `{configdir}` `{homedir}` `{tempdir}` `{desktop}`
+`{documents}` `{downloads}`，`~` 与环境变量同样展开。**图标** `ic_fluent_*`、`lawnicons:*`、
+`file:<路径>`、空串（占位）；扩充用 `python scripts/vendor_lawnicons.py --source <svg 目录>`。
 
 ## 开发
 
-```
-rin_launcher/   后端（配置 / 动作 / 系统控制 / 更新 / 输入法）
-qml/            小窗、编辑、设置、恢复、OOBE 与 components / dialogs / pages
-docs/ tests/    RinUI 补丁清单等维护文档；pytest 回归
-```
-
 模块划分、UI 规则、发布流程与踩坑见 [`AGENTS.md`](AGENTS.md)。常用检查：`ruff check rin_launcher
-tests scripts`、`pytest -q`；真机 UI 用 `python scripts/verify_ui.py`（图出到 `build/verify-ui/`）；
+tests scripts`、`pytest -q`；真机 UI 抓图用 `python scripts/verify_ui.py`（图出到 `build/verify-ui/`）；
 启动路径诊断用 `RinLauncher.exe --runtime-info=<json>`；冷启动分段用 `python scripts/bench_startup.py`。
 
 ## 已知限制
 
-- 仅 Windows；非 Windows 上相关功能安全降级或直接提示失败。自动更新与离线安装仅在打包版可用。
-- 小窗固定沉底、高度为桌面可用高度的一半，被最大化窗口挡住属预期；托盘不可用时，
+- 仅 Windows；非 Windows 上相关功能安全降级或直接提示失败。自动更新与离线安装仅在打包版
+  可用。小窗固定沉底、高度为桌面可用高度的一半，被最大化窗口挡住属预期；托盘不可用时，
   关掉编辑 / 设置窗口可能直接退出程序。
+- **Windows 10 上启动台不使用系统材质**：系统的亚克力由 DWM 单独合成、不遵守窗口圆角
+  裁剪，圆角外会露出一圈方角底色。那一代系统上小窗固定为不透明卡片，透明度设置停用并
+  给出说明；升级到 Windows 11 后自动恢复。
+- 程序以管理员身份运行时，Windows 会拦截任务栏投递的托盘点击消息，托盘图标可能点了
+  没反应。启动日志的 `Tray diagnostics:` 一行会标出 `elevated=true`；改用普通权限运行即可。
 - 个别没有声明清单图标的 UWP 应用仍用类型占位图标；普通 `.lnk`（含 WSA 安卓应用）与
   绝大多数 UWP 应用会带上真实图标。
 - 存储卡片固定在配置的文件夹或磁盘上；路径不存在时显示「容量未知」，不回退主目录。
@@ -148,4 +135,4 @@ tests scripts`、`pytest -q`；真机 UI 用 `python scripts/verify_ui.py`（图
 MIT（见 [`LICENSE`](LICENSE)）。[RinUI](https://github.com/RinLit-233-shiroko/Rin-UI) 与 Fluent UI System
 Icons 为 MIT；[Lawnicons](https://github.com/LawnchairLauncher/lawnicons) 为 Apache-2.0（图标补过
 `viewBox`，见 `assets/icons/lawnicons/NOTICE`）。界面字体 MiSans 版权归小米科技，依《MiSans 字体
-知识产权许可协议》随包使用（见 `assets/fonts/LICENSE-MiSans.txt`）；更多见「设置 → 关于与鸣谢」。
+知识产权许可协议》随包使用（见 `assets/licenses/LICENSE-MiSans.pdf`）；更多见「设置 → 关于与鸣谢」。

@@ -4,6 +4,79 @@
 [Releases](https://github.com/yixuan0826/RinLauncher/releases)。
 1.2.4-pre 起所有版本都只发布便携 `RinLauncher.zip`，不提供安装器、未签名，SmartScreen 提示属预期。
 
+## 1.2.11-pre（Remielle / 1.3.0 预发布）— 2026-12-12
+
+> **预发布**：修掉托盘点击无响应与 Win10 小窗方角白底，更新通道拆成三档、自动更新
+> 拆成四档，修复机制改用安装目录里的一份 `repair.zip`，新增 autoclean 清理入口，
+> 设置与编辑窗口首次打开明显变快。资产仍为 `RinLauncher.zip`，不提供安装器、未签名。
+
+### 修复
+
+- **托盘左右键都没反应**。右键菜单在 1.2.10 从原生 `QMenu` 换成 QML 浮层时，Python
+  侧用 `QMetaObject.invokeMethod` 调 QML 里定义的 JS 函数 —— QML 的松类型参数是
+  `QVariant`，`Q_ARG(int, …)` 匹配不上时调用**静默失败**，连日志都没有。改成
+  `TrayMenuBridge` 信号加 QML `Connections`。另外补两条兜底：托盘挂一个隐藏 `QMenu`，
+  用 `aboutToShow` 收右键（不依赖托盘消息窗口）；浮层窗口从 `Qt.Popup` 改成 `Qt.Tool`
+  （Popup 一失去 active 就自动关闭，而托盘右键时前台窗口是别人的）。启动日志新增
+  `Tray diagnostics:` 一行：`elevated=true` 说明程序以管理员身份运行，Windows 会拦截
+  任务栏投递的托盘点击消息 —— 这是「图标在、左右键全哑」的系统级原因。
+- **Win10 小窗四角仍露一圈方角白底**。两个独立原因：其一，`_window_backdrop()` 里
+  「启动台走 Acrylic」的判断排在「Win10 不铺材质」前面，`show_compact()` →
+  `_settle_backdrop()` 每次显示都把刚降级掉的材质重新铺回去，1.2.10 的修复在真机上
+  等于没生效；其二，DWM 会给顶层窗口画一圈非客户区边框，`SetWindowRgn` 裁不掉它，
+  而能把这圈填透明的 `DWMWA_BORDER_COLOR` 只有 Win11 有。现在 Win10 上
+  `_window_backdrop()` 一律返回 `None_`，并新增 `effects.disable_dwm_frame()`
+  （`DwmExtendFrameIntoClientArea` 全 0 加 `DWMWA_NCRENDERING_POLICY=DISABLED`），
+  QML 卡片颜色也强制 `alpha = 1`。Win11 行为完全不变。
+- **设置 → 存储的拼音搜索验收一直空跑**。`scripts/verify_ui.py` 找的是
+  `"LauncherSettingsPage"`，QML 里 `objectName` 实际是 `"launcherSettingsPage"`，
+  `findChild` 永远返回 `None`，`report["search"]` 从来没被填过。
+
+### 变更
+
+- **更新通道三档**：正式版 / 预览版 / 接收全部更新。`stable` 只提醒非 prerelease，
+  `prerelease` 只提醒 prerelease，`all` 不按 prerelease 过滤。写进 `appmodset.conf`
+  的 `channel`，同时同步 `config.yaml` 的 `updateChannel`；版本列表仍然始终包含全部
+  版本 —— 通道只决定自动提醒谁，手动选版本（含回滚）不受影响。
+- **自动更新四档**：关闭 / 仅通知 / 下载更新（下次启动时安装）/ 下载并立即安装。
+  新增 `autoUpdateMode`，旧 `autoCheckUpdates` 只用于迁移旧配置。`download` 档会把包
+  留在 `<数据目录>/updates/pending-install.json`，下次启动提示安装。
+- **修复机制改用 `repair.zip`**：每次更新成功后（含手动选本地包），这次用的 zip 会被
+  复制成安装目录里的 `repair.zip`，只留一份。`repair.ps1 -Restore` 从它解压覆盖，
+  只保留 `data/`、脚本自身与 `repair.zip`，不依赖主程序，可以独立运行。`backup-*`
+  那套备份目录与 `restore-backup.ps1` 整体下线。
+- **autoclean**：新增 `rin_launcher/cleanup.py`，清理 PyInstaller 时代的 `_internal/`、
+  旧备份目录、更新临时文件与缩略图缓存。设置 → 存储与恢复窗口各有一个入口，
+  先算出可释放空间再确认。
+- **离线包安装前输入确认短语**：必须逐字输入「我确认执行并自担风险」才能继续，
+  校验只认去掉首尾空白后的精确相等。
+- **Win10 关闭透明度调整**：Win10 上小窗固定不透明（见上），透明度滑杆在这一代系统上
+  禁用并给出说明，而不是留一个拖了没反应的控件。
+- **鸣谢页退回旧版式**：三张项目卡片回到「左侧名称加一句介绍，右侧官网与许可证两个
+  按钮」，去掉卡片上的许可证文本标签与「在本项目的作用」说明，也去掉了整块许可证
+  列表，只留一个独立的本项目许可证入口。卡片高度改成跟着内容走，修掉长介绍被底边
+  裁切的问题。页底加三行致谢。
+- **MiSans 许可换成小米官方 PDF**：`assets/licenses/LICENSE-MiSans.pdf` 取代原来的
+  txt，其它项目仍是文本。
+- **构建信息区分本地构建**：本地打包时 CI/CD 卡片换成警示卡（非官方分发版本，请到
+  Releases 下载官方构建），CI 构建保持原样；新增「构建系统」字段，CI 从 `ImageOS`
+  映射（如 `Microsoft Windows Server 2022 Datacenter`），本地读 Windows Caption。
+- **启动台编辑页**：去掉和窗口标题栏重复的页面内大标题，顶部改成一条操作栏
+  （搜索框铺开、从开始菜单添加、重新加载），两个分组各加一句说明讲清它管什么。
+- **U 盘卡片名称最多两行**：占满时省略号收尾，占用信息仍是一行，卡片高度跟着内容走。
+- **启动与开窗变快**：三个窗口改成共享同一个 QML 引擎，本机 offscreen 实测依次创建
+  小窗 / 编辑 / 设置的总耗时从 3696 ms 降到 1449 ms（编辑窗口 2334 → 840 ms）；
+  启动 10 s / 14 s 之后再各预热一个窗口。首次打开设置或启动台编辑的白屏明显缩短。
+- **日志**：每次启动写一条 banner 把同一天里的多次运行分开，新增启动分段耗时
+  （`[启动] <阶段>：+N ms`）与退出时的告警计数，定位「启动慢 / 首次开窗卡」不用再掐表。
+
+### 其他
+
+- 仓库与工作区清理：删掉 1.2.9 时代遗留的打包产物与 MiSans 字体压缩包
+  （其中还带着已废弃的 Regular / Demibold 字重）。
+- `AGENTS.md` 补上这一轮踩到的坑：Win10 材质与圆角的调用顺序、DWM 非客户区边框、
+  `invokeMethod` 调 QML 函数的静默失败、托盘 UIPI 拦截、`repair.ps1` 的 ASCII 约束。
+
 ## 1.2.10-pre（Remielle / 1.3.0 预发布）— 2026-12-09
 
 > **预发布**：关于页新增构建信息与精确系统版本，关于与鸣谢拆成两页，启动台缩放

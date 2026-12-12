@@ -1,6 +1,6 @@
 # AGENTS.md — Rin Launcher 接手指南
 
-> 面向下一位接手的 AI / 工程师。最后更新：2026-12-09，基线 `v1.2.10-pre`（commit 见 `git log`）。
+> 面向下一位接手的 AI / 工程师。最后更新：2026-12-12，基线 `v1.2.11-pre`（commit 见 `git log`）。
 > 发布形态已定案：只有便携 zip，无安装器、无签名（见第 2 节）。
 > 规则优先级：用户当场指令 > 本文件 > 个人偏好。不确定就查代码 / 官方文档，不要凭记忆断言。
 
@@ -35,12 +35,19 @@ Windows 10/11 启动台：常驻右下角的小窗、托盘、全局热键、启
    `--upx-all`**，它只留作本地体积实验。也**绝对不要压 `.pyd`**：1.2.9 时期
    测出「冷启动翻倍（1133 → 2200 ms）」就是连 `.pyd` 一起压了。
 5. **zip 体积门禁 100 MiB**（CI 用 PowerShell 的 1 MB = 1,048,576 B）。
-   1.2.10 起内置 MiSans 两个字重（Medium 380 / Bold 630，共 12.6 MB），门禁保持 100 MiB；新增依赖前先估算。
+   1.2.10 起内置 MiSans 两个字重（Medium 380 / Bold 630，共 12.6 MB），1.2.11
+   又把 MiSans 许可换成官方 PDF（79 KB），门禁保持 100 MiB；新增依赖前先估算。
 6. **不要随手改更新载荷结构 / `appmodset.conf` 语义 / 单实例协议**。
    这些牵一发动全身；要改必须同时更新 `updater.py`、`app_mode.py`、
    `install-manifest.json` 生成逻辑、测试与文档。
 7. **不提交运行时文件**：`data/`、`appmodset.conf`、`updates/`、`backup-*`、
    `dist/`、`build/`、`.venv*`、日志、密钥、用户配置。提交前看 `git status`。
+8. **`repair.zip` 是运行期产物，不进发布包**。安装脚本在校验通过后把它从
+   `<数据目录>/updates/repair-next.zip` 移进安装目录，只留最近一份；
+   `scripts/build_zip.py` 必须把它排除在外。别把它当成第二个发布资产。
+9. **`scripts/repair.ps1` 保持 ASCII-only**。Windows PowerShell 5.1 在没有 BOM
+   时按系统代码页解析这个文件，写进中文会直接语法错误 —— 而它正是「程序完全
+   起不来时唯一的救命脚本」。`tests/test_update_integrity.py` 会逐字节校验。
 
 ## 3. 目录与职责
 
@@ -107,6 +114,23 @@ tests/ docs/    pytest（改行为必须补回归测试）；Nuitka 迁移、Rin
 `main.py`：恢复模式（命令行或 appmodset）→ 否则抢单实例锁 → 创建小窗 → `Launcher.run()`；`run()` 里是
 恢复窗口 > 首次运行 OOBE > 正常小窗（受 `startMinimized` / `normal-boot` 影响）。
 
+### 4.6 更新与修复（1.2.11 起重写）
+
+- 更新包固定叫 `RinLauncher.zip`。安装脚本等旧进程退出 → 覆盖（保留 `data/`）→
+  按 `install-manifest.json` 校验 → 把这次用的 zip 落成 `<安装目录>\repair.zip` →
+  重新拉起。**`backup-*` 那套备份目录已整体下线**，不要再写回来。
+- 修复只有一条路径：`<安装目录>\repair.ps1 -Restore`。它从 `repair.zip` 解压覆盖，
+  只保留 `data/`、`repair.ps1` 自己与 `repair.zip`；不依赖主程序，可以独立运行。
+  程序内的「修复」只是生成一个等待 PID 退出的包装脚本去调它。
+- 更新通道三档（`appmodset.conf` 的 `channel`，同时写进 `config.yaml` 的
+  `updateChannel`）：`stable` 只取非 prerelease、`prerelease` **只取** prerelease、
+  `all` 不按 prerelease 过滤。
+- 自动更新四档（`config.yaml` 的 `autoUpdateMode`）：`off` / `notify` /
+  `download`（下次启动装，状态存在 `<数据目录>/updates/pending-install.json`）/
+  `install`。`autoCheckUpdates` 只为迁移旧配置保留。
+- 离线包安装前必须让用户逐字输入 `我确认执行并自担风险`（`updater.RISK_PHRASE`），
+  校验只认去掉首尾空白后的精确相等。
+
 ## 5. UI 规则
 
 ### 5.1 设置与启动台编辑窗口
@@ -114,6 +138,19 @@ tests/ docs/    pytest（改行为必须补回归测试）；Nuitka 迁移、Rin
 设置窗口用 RinUI 的 `FluentWindow`（`FluentWindowBase` + `NavigationView`），标题栏、圆角、最大化、
 左侧导航栏全由组件库提供；**启动台编辑窗口是单页内容，用 `FluentWindowBase`**（有 TitleBar、
 无侧栏）。**不要退回手写导航条**：1.2.10 之前那套仿 WinUI 3 侧栏已删除。
+
+1.2.11 起三个窗口**共用同一个 QQmlApplicationEngine**（`_create_window` 里
+`RinUIWindow(shared_engine=True)`）。本机 offscreen 实测依次创建 小窗 / 编辑 / 设置的总耗时
+从 3696 ms 降到 1449 ms，编辑窗口单独看从 2334 降到 840 ms —— 「首次打开设置或启动台编辑
+卡顿」主要就是这里。代价是 `Theme` / `Utils` 从 per-engine 单例变成全局单份；这两个单例
+承载的本来就是全局设置，各窗口的 `applyAccentColor()` / `applyThemeSetting()` 写的是同一份
+值。**不要改回 `shared_engine=False`**：那会让每次开窗都重新解析全部 QML。
+`main.py` 另外在启动 10 s / 14 s 后各预热一个窗口（`prewarm_editor_window` /
+`prewarm_settings_window`），`create_editor_window` / `create_settings_window` 因此必须保持
+幂等。
+
+单页窗口**不要在页面内再写一个大标题**：`FluentWindowBase` 的 TitleBar 已经写着「启动台设置」，
+页面里再放一行 Title 字号的标题就是「一页两个标题」，还白吃一行高度。
 
 - `navigationItems` 每项 `{ title, icon, page }`，`page` 必须是**绝对 URL**
   （`Qt.resolvedUrl("pages/settings/GeneralPage.qml")`）；NavigationView 用
@@ -272,6 +309,26 @@ $rel.assets | Select-Object name, size, digest
     `QGuiApplication` 默认字体设成 380，RinUI 的 `Text` 请求 `Font.Normal`(400)
     也落到 380；标题请求 `Font.DemiBold`(600) 落到 630。QML 里要粗体写
     `font.weight: 630`，不要写 `Font.DemiBold`。
+16. **Win10 上材质会盖掉圆角**，顺序不能反。`_window_backdrop()` 里
+    `if not is_win11(): return None_` 必须排在 `if window is self.compact` **前面**。
+    排在后面时 `show_compact()` 的调用链是「`_update_compact_region()` 把材质降级成
+    None_、`backdropActive=False`」→「`_settle_backdrop()` → `apply_backdrop()` 又把
+    Acrylic 铺回去」，每次显示小窗自我推翻一次 —— 1.2.10 声称「Win10 放弃材质换圆角」
+    在真机上等于没生效。`tests/test_win10_material.py` 会钉住这个顺序。
+17. **Win10 上 DWM 还会给顶层窗口画一圈非客户区边框**，`SetWindowRgn` 裁不掉它，
+    浅色主题下就是「圆角窗口外一圈方角白底」。`DWMWA_BORDER_COLOR`(34) 只有 Win11 有，
+    Win10 只能靠 `effects.disable_dwm_frame()`（`DwmExtendFrameIntoClientArea` 全 0 +
+    `DWMWA_NCRENDERING_POLICY=DISABLED`）。另外 Win10 上 QML 卡片颜色必须 alpha=1：
+    半透明会让 DWM 那层底色透出来，看起来又变成方角。
+18. **不要用 `QMetaObject.invokeMethod` 调 QML 里定义的 JS 函数**。QML 的松类型参数
+    在 meta-object 里是 `QVariant`，`Q_ARG(int, …)` 匹配不上时调用**静默失败**（返回值
+    此前没检查，连日志都没有），表现是「点了没反应」。走信号：`main.TrayMenuBridge`
+    配 QML 侧 `Connections`。
+19. **托盘点击可能被 UIPI 拦掉**。任务栏 `explorer.exe` 以普通完整性运行，不能向以
+    管理员身份运行的进程投递 `WM_TRAYICON` —— 图标照常显示，左右键都没有反应。
+    `tray.describe_tray_support()` 会把 `elevated` 记进启动日志；`QMenu.aboutToShow`
+    是第二条右键路径，它不依赖托盘消息窗口。托盘浮层窗口用 `Qt.Tool`，**不要用
+    `Qt.Popup`**：Popup 一失去 active 就自动关闭，而托盘右键时前台窗口是别人的。
 
 ## 11. 当前基线与最近工作
 
@@ -285,10 +342,15 @@ standalone（`runtime.py` + `--quit`）；1.2.7 用 `runtime.launch_target()` /
 `install-manifest.json` 的 `build` 对象（`rin_launcher/build_info.py`），按 `buildType`
 区分 CI / 本地 / 源码三种来源。
 
+1.2.11 又立了四条：三个窗口共享一个 QML 引擎（第 5.1 节）；更新与修复统一走
+`RinLauncher.zip` + `<安装目录>\repair.zip` 的单包模型（第 4.6 节，`backup-*` 已下线）；
+Win10 上不铺系统材质、靠 region 加关掉 DWM 非客户区渲染出圆角（第 10 节第 16 / 17 条）；
+托盘右键走信号加 `QMenu.aboutToShow` 双路径（第 10 节第 18 / 19 条）。
+
 ### 11.2 当前发布基线
 
-每次发版后只更新这一节，历史数字不要往回改：tag / Release `v1.2.10-pre`；测试 300 passed，
-qmllint 58 个文件 0 失败；体积与 SHA-256 以 Release 页为准。
+每次发版后只更新这一节，历史数字不要往回改：tag / Release `v1.2.11-pre`；测试 356 passed，
+qmllint 59 个文件 0 失败；体积与 SHA-256 以 Release 页为准。
 
 ### 11.3 下一步建议
 
@@ -296,6 +358,11 @@ qmllint 58 个文件 0 失败；体积与 SHA-256 以 Release 页为准。
 2. Program Files 正式支持**取消**；但数据目录 `appmodset.conf` 覆盖机制要留着 —— 便携 zip 解压到只读位置时仍需要它。
 3. 升级前必须查安装目录可写性：`canInstall` 只看「已下载 + 打包运行 + 文件在」会给出误导性的「可安装」。
 4. Win10 22H2 用同版本冻结包复测小窗 / 菜单圆角与材质，以及 MiSans 字重；更新器 / 恢复模式的新改动优先补纯逻辑测试，避免测试里真弹 UAC。
+5. 真机跑一遍 repair.zip 恢复链路：装一次更新 → 删掉安装目录里一个随机 `.dll` →
+   在命令行直接跑 `repair.ps1 -Restore -Force` → 确认程序能启动、`data/` 未被改动。
+   这条只有真机验证得了，`tests/test_update_integrity.py` 用的是临时目录里的假 zip。
+6. 托盘「左右键都点不动」如果复现，先看启动日志的 `Tray diagnostics:` 一行：
+   `elevated=true` 就是 UIPI 拦了托盘消息，让程序以普通权限运行即可。
 
 ## 12. 交付格式
 
