@@ -329,7 +329,12 @@ def main() -> int:
         wait(600)
         if page is not None:
             page.setProperty("currentIndex", 4)
-            wait(900)
+            for _ in range(30):
+                wait(200)
+                current = str(settings.root_window.property("currentPageUrl") or "")
+                if current.endswith("UpdatePage.qml"):
+                    break
+        wait(350)
         report["screenshots"]["settings-update-min"] = grab(
             settings.root_window, "settings-update-900x620", backdrop)
         settings.root_window.resize(1040, 760)
