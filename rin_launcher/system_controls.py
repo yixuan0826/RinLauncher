@@ -16,8 +16,6 @@ QML 侧以 ``SystemControls`` 这个 context property 暴露（见 ``main.py``�
 界面显示灰色，而不是让 QML 加载失败。
 """
 
-from __future__ import annotations
-
 import logging
 import queue
 import threading
@@ -39,7 +37,7 @@ logger = logging.getLogger(__name__)
 __all__ = ["HOTSPOT_PASSWORD", "HOTSPOT_SSID", "SystemControls"]
 
 # 状态轮询间隔：Windows 快速设置里一拨开关，小窗最多两秒就跟上。
-_POLL_INTERVAL_MS = 2000
+_POLL_INTERVAL_MS = 3000
 
 
 class SystemControls(QObject):

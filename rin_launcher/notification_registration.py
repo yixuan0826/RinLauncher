@@ -10,8 +10,6 @@
 只改当前用户范围，不需要管理员权限。
 """
 
-from __future__ import annotations
-
 import logging
 import sys
 import time

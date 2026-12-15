@@ -1,7 +1,5 @@
 """输入法兼容的注入：东亚布局下可打印字符走 Unicode，其余走虚拟键码。"""
 
-from __future__ import annotations
-
 import ctypes
 
 from rin_launcher import ime

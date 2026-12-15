@@ -30,10 +30,6 @@ Item {
     property int panelSlotCount: 0
     property string storagePath: ""
     property var storage: ({})
-    // 搜索面板：非空时把两块列表换成搜索结果（支持拼音与首字母）。
-    property string searchQuery: ""
-    readonly property bool searching: searchQuery.trim().length > 0
-    property var searchResults: []
 
     // 由编辑窗口交过来：小窗右键「编辑」要打开的格子。窗口可能在页面加载前
     // 就收到请求，所以按属性变化处理，不依赖信号连接时序。
@@ -96,21 +92,8 @@ Item {
 
             // 这里原来有一个 46px 的应用图标块加一行 Title 字号的大标题，
             // 和窗口 TitleBar 上的「启动台设置」重复 —— 一页两个标题，还白吃
-            // 掉一行高度。既然窗口只有一个页面，标题交给 TitleBar 就够了，
-            // 省下的空间让搜索框能铺开。
-            TextField {
-                id: searchField
-                objectName: "slotSearchField"
-                Layout.fillWidth: true
-                Layout.maximumWidth: 420
-                placeholderText: qsTr("搜索应用（支持全拼与首字母）")
-                text: launcherSettings.searchQuery
-                onTextChanged: {
-                    launcherSettings.searchQuery = text
-                    launcherSettings.refreshSearch()
-                }
-            }
-
+            // 掉一行高度。标题交给 TitleBar；1.2.12 起顶部搜索框也移除了
+            // （搜索只在「从开始菜单添加」的正则过滤里提供），这一行只留操作按钮。
             Item { Layout.fillWidth: true }
 
             Button {
@@ -144,38 +127,8 @@ Item {
                 width: Math.min(scroller.width - 48, 920)
                 spacing: 18
 
-                // ── 搜索结果 ──
-                SettingsGroup {
-                    visible: launcherSettings.searching
-                    iconKey: "ic_fluent_search_20_regular"
-                    title: qsTr("搜索结果（%1）").arg(launcherSettings.searchResults.length)
-
-                    Text {
-                        Layout.fillWidth: true
-                        visible: launcherSettings.searchResults.length === 0
-                        wrapMode: Text.Wrap
-                        typography: Typography.Caption
-                        color: Theme.currentTheme.colors.textSecondaryColor
-                        text: qsTr("没有匹配的格子。可以试试全拼（如 qidongtai）或首字母（qdt）。")
-                    }
-
-                    SlotSearchResults {
-                        slots: launcherSettings.searchResults
-                        onRunRequested: function (slot) {
-                            ConfigManager.runLauncherSlot(slot)
-                        }
-                        onEditRequested: function (slot) {
-                            var raw = launcherSettings.filterRaw(slot.row)[slot.rowIndex]
-                            if (raw) {
-                                slotEditor.openFor(slot.row, slot.rowIndex, raw)
-                            }
-                        }
-                    }
-                }
-
                 // ── 面板 ──
                 SettingsGroup {
-                    visible: !launcherSettings.searching
                     iconKey: "ic_fluent_dock_row_20_regular"
                     title: qsTr("应用面板")
 
@@ -218,7 +171,6 @@ Item {
 
                 // ── 存储与磁盘 ──
                 SettingsGroup {
-                    visible: !launcherSettings.searching
                     iconKey: "ic_fluent_hard_drive_20_regular"
                     title: qsTr("存储与磁盘")
 
@@ -331,11 +283,6 @@ Item {
         storage = ConfigManager.getStorageInfo()
         storageDrives = ConfigManager.getDrives()
         syncStorageField()
-        refreshSearch()
-    }
-
-    function refreshSearch() {
-        searchResults = searching ? ConfigManager.searchSlots(searchQuery) : []
     }
 
     function filterRow(slots, row) {

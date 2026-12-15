@@ -9,8 +9,6 @@
 非 Windows 上全部是安全的空操作。
 """
 
-from __future__ import annotations
-
 import ctypes
 import logging
 import sys

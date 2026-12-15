@@ -15,14 +15,11 @@
 **没有 old.zip 回滚了**：回滚 = 在列表里选一个旧版本重装。
 """
 
-from __future__ import annotations
-
 import hashlib
 import json
 import logging
 import os
 import re
-import shutil
 import threading
 import time
 import urllib.error
@@ -61,17 +58,19 @@ from rin_launcher.updater_release import (
     release_label,
     version_tuple,
 )
+from rin_launcher.updater_repair import (  # noqa: F401  REPAIR_NEXT 等由这里再导出
+    MANIFEST_NAME,
+    REPAIR_ARCHIVE,
+    REPAIR_NEXT,
+    UpdaterRepairMixin,
+)
+from rin_launcher.updater_scripts import install_script, repair_wrapper_script
 
 logger = logging.getLogger(__name__)
 
-MANIFEST_NAME = "install-manifest.json"
 UPDATE_MARKER = "update-in-progress.json"
 #: 「下载后下次启动安装」模式的待安装记录，落在数据目录的 updates/ 下。
 PENDING_INSTALL = "pending-install.json"
-#: 安装目录里保留的唯一一份修复包，由安装脚本从 repair-next.zip 移入。
-REPAIR_ARCHIVE = "repair.zip"
-#: 安装前先把这次用的 zip 复制到这里（数据目录一定可写）。
-REPAIR_NEXT = "repair-next.zip"
 #: 离线包安装的确认短语：用户必须手动逐字输入，一个字符都不能改。
 RISK_PHRASE = "我确认执行并自担风险"
 
@@ -121,7 +120,7 @@ def pick_channel_release(items: list[dict[str, Any]],
 
 
 
-class UpdateManager(QObject):
+class UpdateManager(UpdaterRepairMixin, QObject):
     changed = Signal()
     notify = Signal(str, str)
 
@@ -181,6 +180,10 @@ class UpdateManager(QObject):
 
         # pending 必须先读：启动清理会把 updates 里的旧 zip 删掉，得先护住待安装包。
         self._pending = self._load_pending()
+        # 旧版更新器（1.2.10 及更早）不会落 repair.zip；升级到本版后 updates 里
+        # 还留着这次用的 zip，启动时直接把它补成 repair.zip。这一步必须排在
+        # _cleanup_legacy() 之前，否则候选包先被清掉就再也补不回来了。
+        self._recover_repair_archive()
         self._cleanup_legacy()
         self._recover_interrupted_update()
         self._read_last_result()
@@ -960,17 +963,6 @@ class UpdateManager(QObject):
             return False, f"安装清单读取失败：{exc}"
         return True, ""
 
-    def _stage_repair_archive(self, archive: Path) -> Path:
-        """把这次安装用的 zip 复制成 repair-next.zip（覆盖旧的一份）。
-
-        数据目录一定可写；安装脚本在校验通过后把它 ``Move-Item`` 到安装目录
-        的 ``repair.zip``，所以修复永远只需要这一份包。
-        """
-        staged = self._updates_dir() / REPAIR_NEXT
-        staged.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(archive, staged)
-        return staged
-
     @Slot()
     def checkInstallation(self) -> None:
         """检查当前安装目录是否与 ``install-manifest.json`` 一致。
@@ -1118,7 +1110,7 @@ class UpdateManager(QObject):
             # （不用 utf-8-sig：冻结包里这个编码器不一定被收集）。
             text = marker.read_text(encoding="utf-8").lstrip("\ufeff")
             data = json.loads(text)
-        except (OSError, ValueError):
+        except OSError, ValueError:
             data = {}
         stage = str(data.get("stage") or "")
         if stage == "copied":
@@ -1168,167 +1160,12 @@ class UpdateManager(QObject):
 
     @staticmethod
     def _install_script() -> str:
-        """等主进程退出 → 覆盖 → 校验 → 落 repair.zip → 重启。
-
-        脚本内容必须保持 **ASCII**：它由 ``powershell.write_script`` 以带 BOM 的
-        UTF-8 落盘，PowerShell 5.1 能正确解析；但日志与异常信息由系统语言环境
-        决定，Python 侧读回来时按 UTF-8 容错解码。
-
-        标记文件 ``update-in-progress.json`` 分阶段更新：
-
-        * ``pending`` —— 刚拉起脚本，还没动文件；
-        * ``copied`` —— 新文件已覆盖并通过清单校验；
-        * 成功启动新版本后删除标记。
-
-        ``backup-*`` 那套自动回滚已经下线：修复手段改成安装目录里唯一一份
-        ``repair.zip``（本次安装用的包，脚本在校验通过后从数据目录移入）。
-        启动时看到非 ``copied`` 的标记，就提示用户运行 ``repair.ps1``。
-        """
-        return "\n".join([
-            "param(",
-            "  [int]$TargetPid,",
-            "  [string]$Payload,",
-            "  [string]$Target,",
-            "  [string]$Exe,",
-            "  [string]$LogFile,",
-            "  [string]$Marker = '',",
-            "  [string]$RepairNext = ''",
-            ")",
-            "$ErrorActionPreference = 'Stop'",
-            "function Write-Result([string]$Text) {",
-            "  try {",
-            "    Add-Content -LiteralPath $LogFile -Value $Text -Encoding UTF8",
-            "  } catch {",
-            "  }",
-            "}",
-            "function Write-Stage([string]$Stage) {",
-            "  if (-not $Marker) { return }",
-            "  try {",
-            "    $payload = @{ stage = $Stage; version = '' } | ConvertTo-Json -Compress",
-            "    Set-Content -LiteralPath $Marker -Value $payload -Encoding UTF8",
-            "  } catch {",
-            "  }",
-            "}",
-            "function Get-Sha256([string]$Path) {",
-            "  $stream = [System.IO.File]::OpenRead($Path)",
-            "  try {",
-            "    $sha = [System.Security.Cryptography.SHA256]::Create()",
-            "    try {",
-            "      $bytes = $sha.ComputeHash($stream)",
-            "      return ([System.BitConverter]::ToString($bytes) -replace '-', '').ToLower()",
-            "    } finally {",
-            "      $sha.Dispose()",
-            "    }",
-            "  } finally {",
-            "    $stream.Dispose()",
-            "  }",
-            "}",
-            "try {",
-            "  Write-Result 'start'",
-            "  try { Wait-Process -Id $TargetPid -Timeout 60 -ErrorAction SilentlyContinue } catch {",
-            "  }",
-            "  Start-Sleep -Milliseconds 1200",
-            "  $payloadExe = Join-Path $Payload $Exe",
-            "  if (-not (Test-Path -LiteralPath $payloadExe)) {",
-            "    throw 'payload has no RinLauncher.exe'",
-            "  }",
-            "  $payloadData = Join-Path $Payload 'data'",
-            "  if (Test-Path -LiteralPath $payloadData) {",
-            "    Remove-Item -LiteralPath $payloadData -Recurse -Force -ErrorAction SilentlyContinue",
-            "  }",
-            "  $copied = $false",
-            "  for ($i = 1; $i -le 10; $i++) {",
-            "    try {",
-            "      Copy-Item -Path (Join-Path $Payload '*') -Destination $Target -Recurse -Force -ErrorAction Stop",
-            "      $copied = $true",
-            "      break",
-            "    } catch {",
-            "      Write-Result ('copy-retry ' + $i + ': ' + $_.Exception.Message)",
-            "      Start-Sleep -Milliseconds 800",
-            "    }",
-            "  }",
-            "  if (-not $copied) { throw 'copy failed (files still locked)' }",
-            "  $src = Get-Item -LiteralPath $payloadExe",
-            "  $dst = Get-Item -LiteralPath (Join-Path $Target $Exe)",
-            "  if ($src.Length -ne $dst.Length) {",
-            "    throw ('exe size mismatch: ' + $src.Length + ' != ' + $dst.Length)",
-            "  }",
-            "  $manifest = Join-Path $Target 'install-manifest.json'",
-            "  if (Test-Path -LiteralPath $manifest) {",
-            "    $data = Get-Content -LiteralPath $manifest -Raw -Encoding UTF8 | ConvertFrom-Json",
-            "    foreach ($entry in $data.files.PSObject.Properties) {",
-            "      $file = Join-Path $Target $entry.Name",
-            "      if (-not (Test-Path -LiteralPath $file)) { throw ('missing after copy: ' + $entry.Name) }",
-            "      $hash = Get-Sha256 $file",
-            "      if ($hash -ne $entry.Value.ToLower()) { throw ('hash mismatch: ' + $entry.Name) }",
-            "    }",
-            "  } else {",
-            "    Write-Result 'manifest-missing'",
-            "  }",
-            "  if ($RepairNext -and (Test-Path -LiteralPath $RepairNext)) {",
-            "    try {",
-            "      Move-Item -LiteralPath $RepairNext -Destination (Join-Path $Target 'repair.zip') -Force -ErrorAction Stop",
-            "      Write-Result 'repair'",
-            "    } catch {",
-            "      Write-Result ('repair-failed ' + $_.Exception.Message)",
-            "    }",
-            "  }",
-            "  Write-Stage 'copied'",
-            "  Write-Result 'copied'",
-            "  Start-Process -FilePath (Join-Path $Target $Exe) -WorkingDirectory $Target",
-            "  Write-Result 'started'",
-            "  if ($Marker) { Remove-Item -LiteralPath $Marker -Force -ErrorAction SilentlyContinue }",
-            "  Remove-Item -LiteralPath $Payload -Recurse -Force -ErrorAction SilentlyContinue",
-            "  Write-Result 'OK'",
-            "} catch {",
-            "  Write-Result ('FAIL ' + $_.Exception.Message)",
-            "  # Automatic rollback is gone: relaunch the old build and let the user",
-            "  # run repair.ps1 (repair.zip is only placed after a verified copy).",
-            "  if ($Marker) { Remove-Item -LiteralPath $Marker -Force -ErrorAction SilentlyContinue }",
-            "  try {",
-            "    Start-Process -FilePath (Join-Path $Target $Exe) -WorkingDirectory $Target",
-            "  } catch {",
-            "  }",
-            "  exit 1",
-            "}",
-        ])
+        """脚本模板在 updater_scripts.py（保持 ASCII 与阶段标记语义）。"""
+        return install_script()
 
     @staticmethod
     def _repair_wrapper_script() -> str:
-        """等主进程退出 → 调安装目录的 repair.ps1 -Restore → 重新启动。
-
-        repair.ps1 自己必须能在软件完全起不来时独立运行，所以它不等待 PID、
-        也不重启程序；这两件事由这份一次性包装脚本负责。脚本同样保持 ASCII。
-        """
-        return "\n".join([
-            "param(",
-            "  [int]$TargetPid,",
-            "  [string]$Target,",
-            "  [string]$Exe,",
-            "  [string]$LogFile",
-            ")",
-            "$ErrorActionPreference = 'Stop'",
-            "function Write-Result([string]$Text) {",
-            "  try { Add-Content -LiteralPath $LogFile -Value $Text -Encoding UTF8 } catch { }",
-            "}",
-            "try {",
-            "  Write-Result 'repair-start'",
-            "  try { Wait-Process -Id $TargetPid -Timeout 60 -ErrorAction SilentlyContinue } catch {",
-            "  }",
-            "  Start-Sleep -Milliseconds 1200",
-            "  $repair = Join-Path $Target 'repair.ps1'",
-            "  if (-not (Test-Path -LiteralPath $repair)) { throw 'repair.ps1 not found' }",
-            "  $shell = Join-Path $env:SystemRoot 'System32\\WindowsPowerShell\\v1.0\\powershell.exe'",
-            "  $proc = Start-Process -FilePath $shell -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', $repair, '-Target', $Target, '-Restore', '-Force') -WindowStyle Hidden -Wait -PassThru",
-            "  Write-Result ('repair-exit ' + $proc.ExitCode)",
-            "  if ($proc.ExitCode -ne 0) { throw ('repair.ps1 exit ' + $proc.ExitCode) }",
-            "  Start-Process -FilePath (Join-Path $Target $Exe) -WorkingDirectory $Target",
-            "  Write-Result 'OK'",
-            "} catch {",
-            "  Write-Result ('FAIL ' + $_.Exception.Message)",
-            "  exit 1",
-            "}",
-        ])
+        return repair_wrapper_script()
 
     # ------------------------------------------------------------------
     # 路径与清理
@@ -1349,7 +1186,7 @@ class UpdateManager(QObject):
             # PowerShell 5.1 的 Set-Content 会带 BOM，手动剥掉（不用 utf-8-sig）。
             text = self._pending_file().read_text(encoding="utf-8").lstrip("\ufeff")
             data = json.loads(text)
-        except (OSError, ValueError, TypeError):
+        except OSError, ValueError, TypeError:
             return {}
         if not isinstance(data, dict):
             return {}
@@ -1448,12 +1285,23 @@ class UpdateManager(QObject):
             return
         rows = [row.strip() for row in text.splitlines() if row.strip()]
         failure = next((row for row in reversed(rows) if "FAIL" in row), "")
+        repair_problem = next(
+            (row for row in rows
+             if row.startswith("repair-failed") or row.startswith("repair-skipped")), "")
         if failure:
             reason = failure.partition("FAIL")[2].strip() or "安装脚本报告失败"
             self._last_error = f"上次更新失败：{reason}"
             self._message = self._last_error
             self._state = STATE_ERROR
             self._startup_note = f"更新器：{self._last_error}\n{chr(10).join(rows[-6:])}"
+        elif repair_problem:
+            # 更新本体成功，只是 repair.zip 没落盘：不能装作没发生，否则「修复安装」
+            # 按钮永远是灰的，用户还以为是程序坏了。
+            self._last_error = (
+                "上次更新已完成，但修复包 repair.zip 没有生成"
+                f"（{repair_problem}）。修复功能暂不可用，重新下载完整包安装可恢复。")
+            self._startup_note = f"更新器：{self._last_error}"
+            logger.warning("Repair archive was not placed: %s", repair_problem)
         elif rows:
             self._startup_note = f"更新器：上次安装结果 {rows[-1]}"
         # 见过一次就把文件改名归档，避免每次启动都重复提示。

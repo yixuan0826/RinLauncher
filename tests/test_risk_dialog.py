@@ -5,8 +5,6 @@
 调用 ``ask()``、喂输入、看 ``matches`` 与回调。
 """
 
-from __future__ import annotations
-
 import importlib.util
 from pathlib import Path
 

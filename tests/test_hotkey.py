@@ -1,7 +1,5 @@
 """全局热键：字符串 -> pynput 规格。"""
 
-from __future__ import annotations
-
 import pytest
 
 from rin_launcher.hotkey import to_pynput_spec

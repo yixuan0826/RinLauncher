@@ -7,8 +7,6 @@
 用法：``python scripts/verify_ui.py``
 """
 
-from __future__ import annotations
-
 # 先补好 sys.path 再导入项目包，和 main.py 一样整份文件豁免 E402。
 # ruff: noqa: E402
 import ctypes
@@ -220,26 +218,28 @@ def main() -> int:
             }
             report["screenshots"]["start_menu_dialog"] = grab(
                 editor.root_window, "start-menu-dialog", backdrop)
+            # 1.2.12 起搜索只剩这里的正则过滤：非法正则按字面量回退并显示提示。
+            search_field = editor.root_window.findChild(QObject, "startMenuSearchField")
+            report["start_menu_search_field"] = search_field is not None
+            if search_field is not None:
+                hint = editor.root_window.findChild(QObject, "startMenuSearchHint")
+                total = len(dialog.property("apps") or [])
+                search_field.setProperty("text", "(")
+                wait(250)
+                app_list = editor.root_window.findChild(QObject, "startMenuAppList")
+                hits = int(app_list.property("count")) if app_list is not None else -1
+                report["start_menu_search"] = {
+                    "total": total,
+                    "invalidQuery": "(",
+                    "fallbackHits": hits,
+                    "listCount": hits,
+                    "hint": str(hint.property("text")) if hint is not None else "",
+                }
+                search_field.setProperty("text", "")
+                wait(200)
             QMetaObject.invokeMethod(dialog, "reject")
             wait(150)
 
-        # ── 拼音搜索：输入首字母看结果条数 ──
-        search_field = editor.root_window.findChild(QObject, "slotSearchField")
-        # objectName 是 camelCase 的 "launcherSettingsPage"；这里以前写成首字母
-        # 大写的 "LauncherSettingsPage"，findChild 永远返回 None，导致下面
-        # report["search"] 从来没被填过 —— 搜索这块的验收一直是空跑。
-        page = editor.root_window.findChild(QObject, "launcherSettingsPage")
-        report["search_field_found"] = search_field is not None
-        if search_field is not None and page is not None:
-            # pz = 「配置」；首字母能命中「配置目录」「重载配置」之类的槽位。
-            search_field.setProperty("text", "pz")
-            wait(250)
-            report["search"] = {
-                "query": "pz",
-                "hits": len(page.property("searchResults") or []),
-            }
-            search_field.setProperty("text", "")
-            wait(150)
         editor.root_window.hide()
     else:
         report["editor_error"] = True

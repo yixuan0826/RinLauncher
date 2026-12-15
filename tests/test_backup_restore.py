@@ -1,7 +1,5 @@
 """备份列表、恢复与备份策略。"""
 
-from __future__ import annotations
-
 from pathlib import Path
 
 from rin_launcher.config_manager import ConfigManager

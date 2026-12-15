@@ -17,8 +17,6 @@ assets/icons/lawnicons/NOTICE。
     python scripts/vendor_lawnicons.py --source /path/to/lawnicons/svgs
 """
 
-from __future__ import annotations
-
 import argparse
 import re
 import sys

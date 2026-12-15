@@ -10,8 +10,6 @@ Usage::
     python scripts/build_zip.py dist/RinLauncher RinLauncher.zip
 """
 
-from __future__ import annotations
-
 import argparse
 import sys
 import zipfile

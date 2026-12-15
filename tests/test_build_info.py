@@ -5,8 +5,6 @@ QML 侧直接 ``getRuntimeInfo().buildInfo["键名"]``，字段名是契约 —�
 里的 ``build`` 对象原样透传、源码模式拿不到 manifest 时的回退值。
 """
 
-from __future__ import annotations
-
 import json
 
 from rin_launcher import __version__, build_info

@@ -1,7 +1,5 @@
 """按天日志与导出归档。"""
 
-from __future__ import annotations
-
 import zipfile
 from datetime import date, timedelta
 

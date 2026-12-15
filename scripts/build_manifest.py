@@ -14,8 +14,6 @@
 * 生成后再跑一次校验，确保写出来的清单和磁盘一致。
 """
 
-from __future__ import annotations
-
 import argparse
 import datetime as dt
 import hashlib
@@ -69,7 +67,7 @@ def _git(*args: str) -> str:
             ["git", *args], cwd=ROOT, capture_output=True, text=True,
             encoding="utf-8", errors="replace", timeout=10, check=False,
         )
-    except (OSError, subprocess.SubprocessError):
+    except OSError, subprocess.SubprocessError:
         return ""
     if result.returncode != 0:
         return ""
@@ -128,7 +126,7 @@ def _windows_caption() -> str:
             check=False,
             creationflags=_CREATE_NO_WINDOW,
         )
-    except (OSError, subprocess.SubprocessError):
+    except OSError, subprocess.SubprocessError:
         return ""
     if completed.returncode != 0:
         return ""

@@ -130,7 +130,7 @@ Item {
                     typography: Typography.Caption
                     color: Theme.currentTheme.colors.textSecondaryColor
                     text: qsTr("其他依赖：pycaw、comtypes、pywinrt（MIT）、PyYAML（MIT）、"
-                               + "pypinyin（MIT）、darkdetect（MIT）、pynput（LGPL-3.0）、"
+                               + "darkdetect（MIT）、pynput（LGPL-3.0）、"
                                + "watchdog（Apache-2.0）、pywin32（PSF-2.0）。Lawnicons 的图标为适配 Qt "
                                + "做过修改（补 viewBox），已按 Apache-2.0 §4(b) 在 "
                                + "assets/icons/lawnicons/NOTICE 中标注。")

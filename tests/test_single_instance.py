@@ -1,7 +1,5 @@
 """单实例消息：show / quit 命令的解析与发送。"""
 
-from __future__ import annotations
-
 import time
 import uuid
 

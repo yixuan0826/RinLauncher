@@ -4,8 +4,6 @@ Kept separate from the action executor and the config manager because both need
 to launch a process through ``ShellExecuteExW`` with the ``runas`` verb.
 """
 
-from __future__ import annotations
-
 import ctypes
 import ctypes.wintypes
 import logging

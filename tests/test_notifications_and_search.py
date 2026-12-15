@@ -1,10 +1,8 @@
-"""通知分类 / 渠道、风险规则、拼音搜索与恢复模式的配置层。"""
-
-from __future__ import annotations
+"""通知分类 / 渠道、风险规则与恢复模式的配置层。"""
 
 import yaml
 
-from rin_launcher import notifications, risk_rules, search
+from rin_launcher import notifications, risk_rules
 from rin_launcher.config_manager import (
     NOTIFY_CATEGORIES,
     NOTIFY_CHANNELS,
@@ -121,38 +119,6 @@ def test_risk_rules_flag_elevation_and_ignore_plain_slots():
     assert risk_rules.check({"action": {"type": "url", "target": "https://example.com"}}) == {
         "level": "", "reasons": []}
     assert risk_rules.check(None) == {"level": "", "reasons": []}
-
-
-# ----------------------------------------------------------------------
-# 搜索
-# ----------------------------------------------------------------------
-def test_search_matches_plain_pinyin_and_initials():
-    assert search.matches("启动", "启动台")
-    assert search.matches("qidongtai", "启动台")
-    assert search.matches("qdt", "启动台")
-    assert search.matches("", "任意内容")
-    assert not search.matches("zzzz", "启动台")
-
-
-def test_search_slots_returns_row_index(qapp, tmp_path):
-    manager = _manager(tmp_path)
-    assert manager.addLauncherSlot(0, {
-        "kind": "action",
-        "label": "启动台测试",
-        "action": {"type": "file", "target": "C:\\example.exe"},
-    })
-
-    hits = manager.searchSlots("qdt")
-    names = [hit["name"] for hit in hits]
-    # 默认面板里的「启动台设置」也命中 qdt，这里只关心新加的这一格。
-    assert "启动台测试" in names
-    hit = next(item for item in hits if item["name"] == "启动台测试")
-    assert hit["row"] == 0
-    # rowIndex 是「本行第几个」，编辑 / 删除接口要的就是它。
-    row_slots = [slot for slot in manager.getRawLauncherSlots()
-                 if int(slot.get("row", 0)) == hit["row"]]
-    assert 0 <= hit["rowIndex"] < len(row_slots)
-    assert row_slots[hit["rowIndex"]]["label"] == "启动台测试"
 
 
 # ----------------------------------------------------------------------

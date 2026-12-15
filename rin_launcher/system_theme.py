@@ -15,8 +15,6 @@ AccentColor。灰阶是合法强调色（用户可能真的选了黑 / 白 / 灰
 只有整值为 0（无颜色）或解码失败才返回空串。
 """
 
-from __future__ import annotations
-
 import logging
 import sys
 import time

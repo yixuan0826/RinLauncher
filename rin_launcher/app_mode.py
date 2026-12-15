@@ -15,8 +15,6 @@
 老版本的 ``channel.txt`` 只在首次读取时迁移一次，旧文件保留，方便回退。
 """
 
-from __future__ import annotations
-
 import logging
 from dataclasses import dataclass, field
 from pathlib import Path

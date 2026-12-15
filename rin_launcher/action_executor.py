@@ -1,7 +1,5 @@
 """Executes launcher actions: file, cmd, url and keyboard sequences."""
 
-from __future__ import annotations
-
 import logging
 import os
 import re
@@ -249,7 +247,7 @@ class ActionExecutor:
         for step in steps or []:
             try:
                 total += max(0.0, float(step.get("duration") or 0))
-            except (TypeError, ValueError):
+            except TypeError, ValueError:
                 pass
         deadline = time.monotonic() + total + 10.0
         with self._keyboard_lock:
@@ -257,7 +255,7 @@ class ActionExecutor:
                 for step in steps or []:
                     try:
                         duration = max(0.0, float(step.get("duration") or 0))
-                    except (TypeError, ValueError):
+                    except TypeError, ValueError:
                         duration = 0.0
                     if duration:
                         time.sleep(duration)
@@ -380,7 +378,7 @@ class ActionExecutor:
 
         try:
             vk = int(step.get("vk") or 0)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             vk = 0
         if 0 < vk < 256:
             try:

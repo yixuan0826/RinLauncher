@@ -6,8 +6,6 @@
 可执行文件，供 ``autostart`` / ``elevation`` 共用。
 """
 
-from __future__ import annotations
-
 import os
 import re
 

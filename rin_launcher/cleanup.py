@@ -13,8 +13,6 @@
 * ``<config_dir>/thumbnails/`` —— 开始菜单缩略图缓存。
 """
 
-from __future__ import annotations
-
 import logging
 import shutil
 from pathlib import Path
@@ -22,11 +20,13 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-#: ``updates/`` 下固定名字的残留（安装脚本与修复包）。
+#: ``updates/`` 下固定名字的残留（旧安装 / 恢复脚本）。
+#: 不包含 ``repair-next.zip``：它是「本次更新要落成 repair.zip」的原始包，
+#: 安装脚本落盘失败时还要靠它补生成，清理或启动 autoclean 误删会让修复能力
+#: 永久丢失。安装脚本成功后自己会删掉它。
 UPDATE_FILES: tuple[str, ...] = (
     "apply-update.ps1",
     "restore-backup.ps1",
-    "repair-next.zip",
 )
 
 

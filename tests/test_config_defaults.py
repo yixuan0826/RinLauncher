@@ -1,7 +1,5 @@
 """默认配置与版本号：库不带预设条目、版本号只有一个来源。"""
 
-from __future__ import annotations
-
 import tomllib
 from pathlib import Path
 

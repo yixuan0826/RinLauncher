@@ -1,7 +1,5 @@
 """EcoQoS：只验证掩码与失败降级，不真的修改当前进程的调度策略。"""
 
-from __future__ import annotations
-
 import pytest
 
 from rin_launcher import ecoqos

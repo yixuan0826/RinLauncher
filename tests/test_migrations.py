@@ -1,7 +1,5 @@
 """配置迁移回归：autoStart → startupMode、内联 keymouse → keyboard、下线功能清理。"""
 
-from __future__ import annotations
-
 import rin_launcher.config_manager as cm
 
 

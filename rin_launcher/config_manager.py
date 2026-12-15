@@ -9,8 +9,6 @@ there is no separate snake_case layer).
 重复解析与重排。
 """
 
-from __future__ import annotations
-
 import logging
 import os
 import re
@@ -27,7 +25,6 @@ from typing import Any
 import yaml
 from PySide6.QtCore import (
     Property,
-    QCoreApplication,
     QObject,
     Qt,
     QTimer,
@@ -36,7 +33,6 @@ from PySide6.QtCore import (
     Slot,
 )
 from PySide6.QtGui import QDesktopServices, QGuiApplication
-from PySide6.QtWidgets import QFileDialog
 
 from rin_launcher import __codename__ as APP_CODENAME
 from rin_launcher import __version__ as APP_VERSION
@@ -50,9 +46,7 @@ from rin_launcher import (
     ecoqos,
     logging_setup,
     notifications,
-    risk_rules,
     runtime,
-    search,
     shell_tweaks,
     start_menu,
 )
@@ -68,7 +62,6 @@ from rin_launcher.config_schema import (
     NOTIFY_CHANNELS,  # noqa: F401
     _action_steps,
     _clamp_int,
-    _derive_action_name,
     _new_slot,
     _slot_row,
 )
@@ -76,8 +69,6 @@ from rin_launcher.config_thumbs import ThumbsMixin
 from rin_launcher.config_watcher import ConfigWatcher as _ConfigWatcher
 from rin_launcher.elevation import (
     is_admin,
-    restart_application,
-    restart_elevated_delayed,
 )
 from rin_launcher.icon_store import IconStore
 from rin_launcher.system_theme import read_system_accent_color
@@ -309,7 +300,13 @@ def _default_config() -> dict[str, Any]:
 # 监听器在 config_watcher.py；ConfigManager 只在 startWatching 时用观察者。
 
 
-class ConfigManager(BackupMixin, NotifyMixin, ThumbsMixin, QObject):
+# 两个 mixin 必须在这里才导入：它们从本模块取常量与工具函数，而这些定义都在
+# 类定义之前完成，circular import 才拿得到完整名字（同 config_backup 的约定）。
+from rin_launcher.config_launcher import LauncherMixin  # noqa: E402
+from rin_launcher.config_system import SystemMixin  # noqa: E402
+
+
+class ConfigManager(BackupMixin, NotifyMixin, ThumbsMixin, LauncherMixin, SystemMixin, QObject):
     """Loads/saves ``config.yaml`` and serves it to QML.
 
     备份 / 通知 / 缩略图三块从 1.2.8 起拆在 ``config_backup`` /
@@ -340,10 +337,6 @@ class ConfigManager(BackupMixin, NotifyMixin, ThumbsMixin, QObject):
     backupChanged = Signal()
     # 通知渠道开关被改动（设置页的「通知」分区）。
     notificationsChanged = Signal()
-    # 开始菜单扫描完成（后台线程回到主线程后发）。
-    startMenuAppsChanged = Signal()
-    # 加载态单独一个信号：缩略图批量刷新时不用带着整个列表重算。
-    startMenuLoadingChanged = Signal()
     # 工作线程 → GUI 线程的内部通道；QTimer.singleShot 在工作线程里没有事件
     # 循环，不会触发，必须走队列信号。
     _startMenuScanDone = Signal(int, object)
@@ -475,7 +468,7 @@ class ConfigManager(BackupMixin, NotifyMixin, ThumbsMixin, QObject):
             raw_settings = raw.get("settings") or {}
             try:
                 old_version = int(raw.get("version") or 1)
-            except (TypeError, ValueError):
+            except TypeError, ValueError:
                 old_version = 1
             new_keys = {
                 "compactMode", "windowCorner", "windowOffsetX", "windowOffsetY",
@@ -552,7 +545,7 @@ class ConfigManager(BackupMixin, NotifyMixin, ThumbsMixin, QObject):
         # 1 存储与磁盘）。只在读入时迁移一次，下次写盘才落成新版本号。
         try:
             version = int(data.get("version") or 1)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             version = 1
         # 「快捷操作」已整体下线：旧配置里的动作库 / 分区不再读入，
         # 下一次写盘就会从 config.yaml 里消失。引用了动作库的旧槽位
@@ -624,7 +617,7 @@ class ConfigManager(BackupMixin, NotifyMixin, ThumbsMixin, QObject):
         # 界面缩放：0.8~1.4 之间的两位小数；写坏了回 1.0。
         try:
             scale = round(float(settings.get("windowScale", 1.0)), 2)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             scale = 1.0
         settings["windowScale"] = max(0.8, min(1.4, scale))
         # 缩放来源：system 时 QML 固定 1.0、只跟 Windows DPI；写坏了回 custom。
@@ -746,21 +739,34 @@ class ConfigManager(BackupMixin, NotifyMixin, ThumbsMixin, QObject):
             slot["pathType"] = path_type
         return slot
 
-    def save(self, config: dict[str, Any] | None = None, *, changed: str = "all") -> bool:
+    def save(self, config: dict[str, Any] | None = None, *, changed: str = "all",
+             force: bool = False) -> bool:
         """落盘。
 
         ``changed`` 指哪一块变了：``launcher`` / ``settings`` / ``all``，
-        据此只发对应的信号。
+        据此只发对应的信号。``force=True`` 时即使内容没变也真的写一遍
+        （显式恢复备份用，写失败必须报失败）。
         """
         target = config if config is not None else self._config
         self._storage_cache = None
         try:
-            if self.config_file.exists():
-                self._rotate_backups()
-            self._quiet_until = time.monotonic() + 1.0
             text = yaml.dump(target, allow_unicode=True, sort_keys=False, indent=2)
-            if not atomic.atomic_write_text(self.config_file, text):
-                return False
+            encoded = text.encode("utf-8")
+            try:
+                unchanged = (self.config_file.is_file()
+                             and self.config_file.read_bytes() == encoded)
+            except OSError:
+                unchanged = False
+            # 内容没变就不写盘、不轮转备份：定时保存 / 重复点同一选项时零文件扰动，
+            # 实时防护（360 等）不会因为无意义的临时文件反复扫描而卡主线程。
+            if force:
+                unchanged = False
+            if not unchanged:
+                if self.config_file.exists():
+                    self._rotate_backups()
+                self._quiet_until = time.monotonic() + 1.0
+                if not atomic.atomic_write_text(self.config_file, text):
+                    return False
         except Exception:
             logger.exception("Failed to write %s", self.config_file)
             return False
@@ -912,7 +918,7 @@ class ConfigManager(BackupMixin, NotifyMixin, ThumbsMixin, QObject):
         try:
             with open(path, encoding="utf-8") as handle:
                 data = yaml.safe_load(handle) or {}
-        except (OSError, yaml.YAMLError):
+        except OSError, yaml.YAMLError:
             logger.exception("Failed to import config from %s", path)
             return False
         if not isinstance(data, dict):
@@ -945,471 +951,6 @@ class ConfigManager(BackupMixin, NotifyMixin, ThumbsMixin, QObject):
                 return system
         value = str(settings.get("accentColor") or "")
         return value or str(DEFAULT_SETTINGS["accentColor"])
-
-    # ── 启动台槽位 ────────────────────────────────────────────────────
-    @staticmethod
-    def _is_network_path(path: Path) -> bool:
-        text = str(path)
-        return text.startswith("\\\\") or text.startswith("//")
-
-    def _path_state(self, target: Path) -> tuple[bool, bool, int, int, int]:
-        """路径的 exists/is_file/容量，带 TTL 缓存。
-
-        GUI 线程（小窗 2.5 秒轮询、编辑页每敲一个字符）不能反复对一个断开的
-        UNC 共享做同步 I/O：失败结果也缓存一分钟，网络路径不再读 disk_usage。
-        """
-        key = str(target)
-        now = time.monotonic()
-        cached = self._path_cache.get(key)
-        if cached is not None and now - cached[0] < PATH_STATE_TTL:
-            return cached[1], cached[2], cached[3], cached[4], cached[5]
-        blocked = self._unreachable_network_paths.get(key)
-        if blocked is not None and now - blocked < UNREACHABLE_NETWORK_TTL:
-            return False, False, 0, 0, 0
-
-        started = time.monotonic()
-        try:
-            exists = target.exists()
-            is_file = bool(exists and target.is_file())
-        except OSError:
-            exists = is_file = False
-        if self._is_network_path(target):
-            # 网络路径首查失败或慢：60 秒内不再重试，避免小窗定时器反复卡住。
-            if not exists or time.monotonic() - started > 0.5:
-                self._unreachable_network_paths[key] = now
-
-        total = free = percent = 0
-        usage_path = target.parent if is_file else target
-        if exists and not self._is_network_path(usage_path):
-            try:
-                usage = shutil.disk_usage(usage_path)
-            except OSError:
-                logger.debug("Cannot read usage of %s", usage_path)
-            else:
-                total = usage.total
-                free = usage.free
-                percent = round(usage.used / usage.total * 100) if usage.total else 0
-        self._path_cache[key] = (now, exists, is_file, total, free, percent)
-        return exists, is_file, total, free, percent
-
-    def _resolve_slot(self, slot: dict[str, Any]) -> dict[str, Any] | None:
-        """把槽位解析成界面直接能画的一条数据；动作不完整时返回 None。"""
-        kind = slot["kind"]
-        resolved = dict(slot)
-        override_icon = slot.get("icon") or ""
-        override_label = slot.get("label") or ""
-
-        if kind == SLOT_ACTION:
-            inline = slot.get("action")
-            if not isinstance(inline, dict) or not inline:
-                return None
-            resolved.update(
-                name=override_label or _derive_action_name(inline),
-                icon=override_icon or "",
-                type=inline.get("type", ""),
-                target=inline.get("target", ""),
-                arguments=inline.get("arguments", ""),
-                working_dir=inline.get("working_dir", ""),
-                keyboard_steps=inline.get("keyboard_steps") or [],
-                admin=inline.get("run_as") == "admin",
-                inlineAction=True,
-            )
-        elif kind == SLOT_TOOL:
-            key = slot.get("key", "")
-            resolved.update(
-                name=override_label or TOOL_TITLES.get(key, key),
-                icon=override_icon or TOOL_ICONS.get(key, ""),
-            )
-        elif kind == SLOT_PATH:
-            raw = str(slot.get("path") or "")
-            expanded = str(Path(raw).expanduser()) if raw else ""
-            target = Path(expanded) if expanded else None
-            exists, is_file, total, free, percent = self._path_state(target) if target \
-                else (False, False, 0, 0, 0)
-            path_type = str(slot.get("pathType") or ("file" if is_file else "disk"))
-            total_text = _human_size(total) if total else ""
-            free_text = _human_size(free) if free else ""
-            resolved.update(
-                name=override_label or (
-                    target.name if target else "未设置路径"),
-                icon=override_icon or (
-                    "ic_fluent_document_20_regular" if is_file
-                    else "ic_fluent_folder_open_20_regular"),
-                path=expanded,
-                pathType=path_type,
-                isFile=is_file,
-                exists=exists,
-                total=total_text,
-                free=free_text,
-                percent=percent,
-            )
-        if resolved.get("inlineAction"):
-            resolved["kindLabel"] = "动作"
-        else:
-            resolved["kindLabel"] = SLOT_KIND_LABELS.get(kind, kind)
-        return resolved
-
-    @Slot(result="QVariantList")
-    def getLauncherSlots(self) -> list[dict]:
-        """小窗要画的所有槽位（按配置顺序，带 row）；引用失效的会被跳过。
-
-        结果里带上 ``rowIndex``（这一格在本行**原始**列表里的序号）：界面上显示的
-        是解析后的列表，编辑 / 删除时要用原始下标才能对上配置里的同一个对象。
-        """
-        resolved = []
-        row_counters: dict[int, int] = {}
-        for slot in self._config["launcher"]["slots"]:
-            row = int(slot.get("row", 0))
-            index = row_counters.get(row, 0)
-            row_counters[row] = index + 1
-            item = self._resolve_slot(slot)
-            if item is not None:
-                item["rowIndex"] = index
-                resolved.append(item)
-        return resolved
-
-    @Slot(result="QVariantList")
-    def getToolCatalog(self) -> list[dict]:
-        return [{"key": key, "title": title, "icon": icon}
-                for key, title, icon in TOOL_CATALOG]
-
-    @Slot(result="QVariantList")
-    def getDrives(self) -> list[dict]:
-        """本机磁盘列表，给「磁盘」槽位的选择器用。"""
-        return _list_drives()
-
-    @Slot(result="QVariantList")
-    def getRawLauncherSlots(self) -> list[dict]:
-        """编辑器用的原始槽位（不做解析），编辑时要按 row 分组的原始下标。"""
-        return [dict(slot) for slot in self._config["launcher"]["slots"]]
-
-    @Slot(result=str)
-    def getLauncherStoragePath(self) -> str:
-        """第三行那张存储卡片配置的目录（原始值，空串表示用主目录）。"""
-        return str(self._config["launcher"].get("storagePath") or "")
-
-    @Slot(result="QVariantMap")
-    def getStorageInfo(self) -> dict[str, Any]:
-        """第三行的存储卡片：路径、显示名与容量。结果带短缓存，避免反复问系统。
-
-        盘根显示卷标（如 ``课件``），普通文件夹显示目录名 —— 两者都不显示盘符。
-        配置的路径不可用时只标记 ``available=False``，不再偷偷换成主目录，免得
-        用户以为自己在看另一块盘。
-        """
-        now = time.monotonic()
-        if self._storage_cache and now - self._storage_cache[0] < STORAGE_TTL:
-            return self._storage_cache[1]
-
-        path = self._storagePath()
-        drive = _drive_details(path)
-        label = (drive.get("label") or drive.get("kindLabel") or "磁盘") if drive \
-            else (path.name or str(path))
-        info: dict[str, Any] = {
-            "path": str(path),
-            "label": label,
-            "isDrive": bool(drive),
-            "drive": drive.get("root", ""),
-            "kind": drive.get("kind", ""),
-            "kindLabel": drive.get("kindLabel", ""),
-            "free": "",
-            "total": "",
-            "percent": 0,
-            "available": False,
-        }
-        if self._is_network_path(path):
-            # 网络路径不读容量：断开的 SMB 会让 GUI 线程卡到超时。exists()
-            # 也走同一份缓存，失败结果一分钟内不再重试。
-            info["available"] = self._path_state(path)[0]
-        else:
-            try:
-                usage = shutil.disk_usage(path)
-            except OSError:
-                logger.warning("Cannot read disk usage of %s", path)
-            else:
-                info["available"] = True
-                info["free"] = _human_size(usage.free)
-                info["total"] = _human_size(usage.total)
-                info["percent"] = round(usage.used / usage.total * 100) if usage.total else 0
-
-        self._storage_cache = (now, info)
-        return info
-
-    @Slot(result="QVariantMap")
-    def refreshStorageInfo(self) -> dict[str, Any]:
-        """丢掉缓存重新读一次（磁盘挂载/卸载后手动刷新用）。"""
-        self._storage_cache = None
-        self._removable_cache = None
-        # 槽位路径的 exists()/容量也一起刷新，U 盘刚插上时能立刻出现。
-        self._path_cache.clear()
-        self._unreachable_network_paths.clear()
-        return self.getStorageInfo()
-
-    def _storagePath(self) -> Path:
-        """存储卡片配置的路径；留空表示用户主目录。"""
-        raw = str(self._config["launcher"].get("storagePath") or "").strip()
-        return Path(raw).expanduser() if raw else Path.home()
-
-    @Slot(result=str)
-    def pickFolder(self) -> str:
-        path = QFileDialog.getExistingDirectory(None, "选择文件夹", str(Path.home()))
-        return path or ""
-
-    @Slot(str)
-    def openPath(self, path: str) -> None:
-        target = Path(path).expanduser()
-        if not target.exists():
-            self.showToast.emit(f"路径不存在：{target}", "warning")
-            return
-        self._reveal(target)
-
-    @Slot(str, result=bool)
-    def openSlot(self, path: str) -> bool:
-        """打开一个 path 类槽位的目标，找不到就报一句。"""
-        if not path:
-            self.showToast.emit("这一格还没有设置目标", "warning")
-            return False
-        target = Path(path).expanduser()
-        if not target.exists():
-            self.showToast.emit(f"路径不存在：{target}", "warning")
-            return False
-        self._reveal(target)
-        return True
-
-    def _removable_devices(self) -> list[dict[str, Any]]:
-        """可移动磁盘（按物理设备分组），带短缓存。"""
-        now = time.monotonic()
-        if self._removable_cache and now - self._removable_cache[0] < STORAGE_TTL:
-            return self._removable_cache[1]
-        devices = _removable_devices()
-        self._removable_cache = (now, devices)
-        return devices
-
-    @Slot(result="QVariantList")
-    def getRemovableDevices(self) -> list[dict]:
-        """U 盘设备列表：设备名、合并容量与全部分区。"""
-        return [dict(item) for item in self._removable_devices()]
-
-    @Slot(result=bool)
-    def openRemovableDrive(self) -> bool:
-        """打开第一个 U 盘（含多分区）的全部盘符。"""
-        devices = self._removable_devices()
-        paths = list(devices[0].get("paths") or []) if devices else []
-        if not paths:
-            self.showToast.emit("没有检测到可移动磁盘", "warning")
-            return False
-        for raw in paths:
-            path = Path(raw)
-            if path.exists():
-                self._reveal(path)
-        return True
-
-    # ── 图标 ──────────────────────────────────────────────────────────
-    @Slot(result="QStringList")
-    def getBundledIcons(self) -> list[str]:
-        """Names of the icon marks shipped under assets/icons/lawnicons."""
-        return self._icons.bundled()
-
-    @Slot(result="QVariantList")
-    def getCustomIcons(self) -> list[dict]:
-        """用户自己的图标库：导入的位图/矢量 + 从程序里抽出来的。"""
-        return self._icons.custom()
-
-    def _icon_notify(self, message: str, severity: str) -> None:
-        self.showToast.emit(message, severity)
-
-    def _import_icon_file(self, path: str, notify: bool = True) -> str:
-        """把一张图片（svg / png / ico / …）复制进图标库，返回它的 icon key。"""
-        return self._icons.import_file(path, notify=notify)
-
-    @Slot(result=str)
-    def importIcon(self) -> str:
-        """把用户挑的图片复制进图标库，返回它的 icon key。"""
-        path = IconStore.pick_image()
-        return self._import_icon_file(path) if path else ""
-
-    def _icon_from_path(self, source: Path, notify: bool) -> str:
-        """从一个具体文件取图标；取不到返回空串。"""
-        return self._icons.from_path(source, notify)
-
-    def _extract_icon_file(self, path: str, notify: bool = True) -> str:
-        """从程序 / 快捷方式 / DLL 里抽出图标，落成文件存进图标库。"""
-        return self._icons.extract(path, notify=notify)
-
-    @Slot(str, result=str)
-    def acquireIcon(self, path: str) -> str:
-        """「从文件获取图标」的统一入口：程序走提取，图片走导入。
-
-        支持 exe / dll / lnk（跟随快捷方式目标）与 ico / svg / png / jpg / bmp。
-        """
-        return self._icons.acquire(path)
-
-    @Slot(result=str)
-    def pickIconSource(self) -> str:
-        """挑一个「图标来源」文件：程序、快捷方式或图片都行。"""
-        return IconStore.pick_source()
-
-    @Slot(str, result=bool)
-    def deleteCustomIcon(self, key: str) -> bool:
-        """删掉图标库里的一张图；配置里还在引用它的地方会退回默认图标。"""
-        return self._icons.delete(key)
-
-    # ------------------------------------------------------------------
-    # Write API (called from QML)
-    # ------------------------------------------------------------------
-    # ── 槽位编辑 ──────────────────────────────────────────────────────
-    def _slots(self) -> list[dict[str, Any]]:
-        return self._config["launcher"]["slots"]
-
-    def _build_slot(self, kind: str, row: int, payload: dict[str, Any]) -> dict[str, Any] | None:
-        """按编辑器提交的表单拼一个合法槽位；kind 决定保留哪些字段。
-
-        拼不出合法槽位时返回 None（调用方拒绝这次写入）。动作槽位必须带自己
-        的完整定义 —— 以前缺内容时会静默换成「第一个条目」，相当于把用户刚
-        填的东西吃掉，所以现在宁可保存失败也不替换。
-        """
-        created = _new_slot(kind, row)
-        created["label"] = str(payload.get("label") or "")
-        created["icon"] = str(payload.get("icon") or "")
-        if kind == SLOT_ACTION:
-            inline = _sanitize_inline_action(payload.get("action"))
-            if inline is None:
-                return None
-            created["action"] = inline
-        elif kind == SLOT_TOOL:
-            key = str(payload.get("key") or "")
-            if key not in TOOL_ICONS:
-                return None
-            created["key"] = key
-        elif kind == SLOT_PATH:
-            path = str(payload.get("path") or "").strip()
-            if not path:
-                return None
-            target = Path(path).expanduser()
-            path_type = str(payload.get("pathType") or "").strip()
-            if path_type not in ("disk", "file"):
-                path_type = "file" if target.is_file() else "disk"
-            created["path"] = path
-            created["pathType"] = path_type
-
-        # 没指定图标时替程序 / 快捷方式抽一张，省得小窗上全是空白格子。
-        # 抽图标是「顺手好事」，不能因为它失败就毁掉整个保存。
-        try:
-            self._auto_fill_icon(created)
-        except Exception:
-            logger.exception("Auto icon extraction failed for %r", created.get("label"))
-        return created
-
-    def _auto_fill_icon(self, slot: dict[str, Any]) -> None:
-        """槽位没图标时，试着从它的目标文件里抽一张（只认程序 / 快捷方式）。"""
-        if slot.get("icon"):
-            return
-        action = slot.get("action") if slot["kind"] == SLOT_ACTION else None
-        if isinstance(action, dict) and action.get("type") == "file":
-            target = str(action.get("target") or "").strip().strip('"')
-        elif slot["kind"] == SLOT_PATH:
-            target = str(slot.get("path") or "")
-        else:
-            return
-        # 带占位符 / 环境变量的目标现在解不出来，抽图标留到下次编辑再说。
-        if not target or "{" in target or "%" in target:
-            return
-        path = Path(target).expanduser()
-        if not path.is_file() or path.suffix.lower() not in (".exe", ".lnk", ".ico"):
-            return
-        key = self._extract_icon_file(str(path), notify=False)
-        if key:
-            slot["icon"] = key
-
-    def _panel_slots(self) -> list[dict[str, Any]]:
-        """面板上的槽位（小窗按行平分渲染成上下两排）。"""
-        return [slot for slot in self._slots() if slot["row"] == ROW_PANEL]
-
-    def _panel_full(self) -> bool:
-        return len(self._panel_slots()) >= PANEL_CAPACITY
-
-    @Slot(result="QVariantMap")
-    def getLauncherPanelUsage(self) -> dict[str, Any]:
-        """面板的容量与占用，给编辑器判断「还能不能再加一格」。"""
-        return {"capacity": PANEL_CAPACITY, "used": len(self._panel_slots())}
-
-    @Slot(int, "QVariantMap", result=bool)
-    def addLauncherSlot(self, row: int, slot: dict) -> bool:
-        """在面板末尾追加一格（或给存储区加一个入口）。面板满时拒绝并提示。"""
-        slot = dict(slot)
-        kind = str(slot.get("kind") or SLOT_ACTION)
-        if kind not in SLOT_KINDS:
-            return False
-        row = ROW_PANEL if int(row) <= ROW_PANEL else ROW_STORAGE
-        if row == ROW_STORAGE:
-            # 存储行两张卡片（存储位置 + U 盘）钉死：不新增、不删除、不移动。
-            return False
-        if row == ROW_PANEL and self._panel_full():
-            self.showToast.emit(f"面板最多放 {PANEL_CAPACITY} 格，先删一格再加。", "warning")
-            return False
-        built = self._build_slot(kind, row, slot)
-        if built is None:
-            return False
-        self._slots().append(built)
-        return self.save(changed="launcher")
-
-    @Slot(int, int, "QVariantMap", result=bool)
-    def updateLauncherSlot(self, row: int, index: int, slot: dict) -> bool:
-        """改第 ``row`` 行第 ``index`` 个槽位（index 是该行内的原始序号）。
-
-        类型也可以改：``kind`` 变了就按新类型重建字段，旧的无关字段会被丢掉。
-        """
-        target = self._row_slot(row, index)
-        if target is None or int(row) == ROW_STORAGE:
-            # 存储行只允许通过 setLauncherStoragePath 改路径，卡片本身不动。
-            return False
-        slot = dict(slot)
-        kind = str(slot.get("kind") or target.get("kind") or SLOT_ACTION)
-        if kind not in SLOT_KINDS:
-            return False
-        updated = self._build_slot(kind, int(target.get("row", 0)), slot)
-        if updated is None:
-            return False
-        target.clear()
-        target.update(updated)
-        return self.save(changed="launcher")
-
-    @Slot(int, int, result=bool)
-    def deleteLauncherSlot(self, row: int, index: int) -> bool:
-        target = self._row_slot(row, index)
-        if target is None or int(row) == ROW_STORAGE:
-            return False
-        self._slots().remove(target)
-        return self.save(changed="launcher")
-
-    @Slot(int, int, int, result=bool)
-    def moveLauncherSlot(self, row: int, index: int, delta: int) -> bool:
-        """在第 ``row`` 行内前后挪一格。"""
-        target = self._row_slot(row, index)
-        if target is None or int(row) == ROW_STORAGE:
-            return False
-        slots = self._slots()
-        position = slots.index(target)
-        peers = [i for i, s in enumerate(slots) if s["row"] == row]
-        order = peers.index(position)
-        target_order = order + delta
-        if not 0 <= target_order < len(peers):
-            return False
-        # 和同行的另一格交换位置，行内顺序就是列表顺序。
-        other = peers[target_order]
-        slots[position], slots[other] = slots[other], slots[position]
-        return self.save(changed="launcher")
-
-    def _row_slot(self, row: int, index: int) -> dict[str, Any] | None:
-        """按「行的第几个」定位槽位，返回列表里的同一个对象（可直接改）。"""
-        peers = [slot for slot in self._slots() if slot["row"] == row]
-        if not 0 <= index < len(peers):
-            return None
-        return peers[index]
-
-    @Slot(str, result=bool)
-    def setLauncherStoragePath(self, path: str) -> bool:
-        self._config["launcher"]["storagePath"] = str(path or "")
-        return self.save(changed="launcher")
 
     @Slot("QVariantMap", result=bool)
     def updateSettings(self, settings: dict) -> bool:
@@ -1619,557 +1160,6 @@ class ConfigManager(BackupMixin, NotifyMixin, ThumbsMixin, QObject):
         return ok
 
 
-    # ── 风险提示 ─────────────────────────────────────────────────────
-    @Slot("QVariantMap", result="QVariantMap")
-    def checkSlotRisk(self, slot: dict) -> dict[str, Any]:
-        """编辑器保存前问一句：这一格会不会动到系统要害。
-
-        只给提示，不拦截；命中后由界面弹二次确认。
-        """
-        try:
-            return risk_rules.check(dict(slot or {}))
-        except Exception:
-            logger.exception("Risk check failed")
-            return {"level": "", "reasons": []}
-
-    # ── 搜索（含拼音）───────────────────────────────────────────────
-    @Slot(str, result="QVariantList")
-    def searchSlots(self, query: str) -> list[dict]:
-        """按名称 / 路径 / 目标搜索启动台槽位，支持全拼与首字母。
-
-        ``index`` 是全局序号（界面排序用），``rowIndex`` 是「本行第几个」——
-        编辑 / 删除接口要的是后者。
-        """
-        needle = str(query or "").strip()
-        hits: list[dict] = []
-        row_counts: dict[int, int] = {}
-        for index, slot in enumerate(self._slots()):
-            row = int(slot.get("row", 0))
-            row_index = row_counts.get(row, 0)
-            row_counts[row] = row_index + 1
-            resolved = self._resolve_slot(slot)
-            if resolved is None:
-                continue
-            if not search.matches(
-                    needle,
-                    str(resolved.get("name") or ""),
-                    str(resolved.get("path") or ""),
-                    str(resolved.get("target") or ""),
-                    str(resolved.get("arguments") or ""),
-                    str(resolved.get("kindLabel") or "")):
-                continue
-            entry = dict(resolved)
-            entry["index"] = index
-            entry["rowIndex"] = row_index
-            hits.append(entry)
-        return hits
-
-    # ── 恢复模式 ─────────────────────────────────────────────────────
-    @Slot(result=str)
-    def getLaunchMode(self) -> str:
-        """本次启动的模式：normal / recovery / safe / diagnostic。
-
-        命令行旗标优先于 ``appmodset.conf``；两者都没写时是正常模式。
-        """
-        args = [str(item) for item in sys.argv[1:]]
-        if "--recovery" in args:
-            return "recovery"
-        if "--safe-mode" in args:
-            return "safe"
-        if "--diagnostic" in args:
-            return "diagnostic"
-        return self.app_mode.launch_mode
-
-    @Slot(result=bool)
-    def isFirstRun(self) -> bool:
-        """是否应该展示 OOBE（appmodset.conf 的 first-run）。"""
-        return self.app_mode.first_run
-
-    @Slot("QVariantMap", result=bool)
-    def completeOobe(self, settings: dict) -> bool:
-        """OOBE 完成：保存设置并把 first-run 写回 false。"""
-        payload = dict(settings or {})
-        # 启动方式不走 updateSettings（要碰注册表 / 任务计划），单独提出来。
-        startup = payload.pop("startupMode", None)
-        if payload:
-            self.updateSettings(payload)
-        if startup in ("off", "normal", "admin"):
-            self.setStartupMode(str(startup))
-        ok = app_mode.mark_first_run_done(self.app_mode_path.parent)
-        if not ok:
-            # 安装目录不可写：退到用户数据目录的一份覆盖配置，下次启动仍然生效。
-            ok = app_mode.update(self.config_dir, {"first-run": False})
-        if ok:
-            self._app_mode_values["first-run"] = False
-            self.showToast.emit("首次设置已完成", "success")
-        else:
-            self.showToast.emit("首次设置已应用，但配置目录不可写", "warning")
-        self.applyShellPreferences()
-        self.settingsChanged.emit()
-        return ok
-
-    @Slot()
-    def openOobe(self) -> None:
-        self.pageRequested.emit("oobe")
-
-    @Slot(result="QVariantMap")
-    def getAppModeInfo(self) -> dict[str, Any]:
-        """设置页 / 关于页展示的启动配置摘要。"""
-        mode = self.app_mode
-        return {
-            "path": str(self.app_mode_path),
-            "firstRun": mode.first_run,
-            "normalBoot": bool(self._app_mode_values.get("normal-boot", True)),
-            "failsafe": mode.safe_mode,
-            "debug": mode.debug,
-            "channel": mode.channel,
-            "recovery": bool(self._app_mode_values.get("recovery", False)),
-            "launchMode": mode.launch_mode,
-            "problems": list(self._app_mode_problems),
-        }
-
-    @Slot(result=bool)
-    def resetAppSettings(self) -> bool:
-        """只重置设置与通知开关，保留启动台槽位、图标与备份。"""
-        self._create_backup(manual=True, silent=True)
-        self._config["settings"] = dict(DEFAULT_SETTINGS)
-        self._config["notifications"] = notifications.defaults()
-        saved = self.save(changed="settings")
-        if saved:
-            self.notificationsChanged.emit()
-            self.applyRuntimeSettings()
-            self.showToast.emit("应用设置已重置", "success")
-        return saved
-
-    @Slot(result="QVariantMap")
-    def cleanTempFiles(self) -> dict[str, Any]:
-        """清掉 updates/ 里的下载包与解包残留，返回删了几个、腾出多少。"""
-        updates_dir = self.config_dir / "updates"
-        removed = 0
-        freed = 0
-        legacy = self._app_root() / "old.zip"
-        if legacy.is_file():
-            try:
-                freed += legacy.stat().st_size
-                legacy.unlink()
-                removed += 1
-            except OSError:
-                logger.debug("无法清理历史回滚包 %s", legacy, exc_info=True)
-        if updates_dir.is_dir():
-            for path in sorted(updates_dir.iterdir()):
-                try:
-                    if path.is_dir():
-                        size = sum(item.stat().st_size
-                                   for item in path.rglob("*") if item.is_file())
-                        shutil.rmtree(path, ignore_errors=True)
-                    else:
-                        size = path.stat().st_size
-                        path.unlink()
-                except OSError:
-                    logger.debug("无法清理临时文件 %s", path, exc_info=True)
-                    continue
-                removed += 1
-                freed += size
-        message = (f"已清理 {removed} 个临时文件，释放 {_human_size(freed)}"
-                   if removed else "没有可清理的临时文件")
-        self.showToast.emit(message, "success" if removed else "info")
-        return {"removed": removed, "freed": _human_size(freed)}
-
-    @Slot(result="QVariantMap")
-    def getRecoveryInfo(self) -> dict[str, Any]:
-        """恢复模式窗口的首屏信息。"""
-        backups = self.listBackups()
-        usage = self.getStorageUsage()
-        return {
-            "version": APP_VERSION,
-            "launchMode": self.getLaunchMode(),
-            "configDir": str(self.config_dir),
-            "logDir": str(self.log_dir),
-            "backupDir": str(self.backup_dir),
-            "backupCount": len(backups),
-            "latestBackup": backups[0]["name"] if backups else "",
-            "latestBackupTime": backups[0]["time"] if backups else "",
-            "logSize": usage.get("logSize", ""),
-        }
-
-    @Slot(str, result=bool)
-    def restartWithMode(self, mode: str) -> bool:
-        """带启动模式参数重启：recovery / safe / diagnostic / normal。"""
-        mode = str(mode)
-        # appmodset.conf 的 recovery / failsafe 优先级高于命令行之外的一切。
-        # 去恢复模式必须先把 recovery==true 落盘：重启等待期间命令行参数只是
-        # 一次性提示，文件标记才是「自动拉起后仍在恢复模式」的保证。
-        if mode == "recovery":
-            if not self._write_app_mode({"recovery": True, "failsafe": False}):
-                self.showToast.emit(
-                    "无法写入恢复标记（安装目录与数据目录不可写），程序不会重启",
-                    "error")
-                return False
-        # 「继续使用」必须先把这两个标记清掉，否则重启后还是恢复进程。
-        elif mode == "normal" and (self._app_mode_values.get("recovery")
-                                   or self._app_mode_values.get("failsafe")):
-            if not self._write_app_mode({"recovery": False, "failsafe": False}):
-                # 两个位置都写不进去：重启只会再进恢复模式，先把原因说清楚。
-                self.showToast.emit(
-                    "无法清除恢复标记（安装目录与数据目录不可写），程序不会重启",
-                    "error")
-                return False
-        flag = {"recovery": "--recovery", "safe": "--safe-mode",
-                "diagnostic": "--diagnostic"}.get(mode, "")
-        extra = [flag] if flag else []
-        if not restart_application(extra):
-            self.showToast.emit("重启失败，可以看看日志", "error")
-            return False
-        # 先返回 QML，再退出事件循环：从托盘菜单 / 嵌套弹层里直接 quit
-        # 偶尔会留下未关闭的事件循环，辅助脚本等不到旧 PID 消失。
-        QTimer.singleShot(0, QCoreApplication.quit)
-        return True
-
-    @Slot(str)
-    def requestPage(self, page: str) -> None:
-        """QML 页面请求切到某一页（由 main.py 落到完整窗口上）。"""
-        self.pageRequested.emit(str(page))
-
-    @Slot(str)
-    def requestSettingsSection(self, name: str) -> None:
-        """标题栏「…」菜单里点设置分区：切到设置页对应的分类。"""
-        name = str(name or "")
-        self._pending_settings_section = name
-        self.settingsSectionRequested.emit(name)
-
-    @Slot(result=str)
-    def takePendingSettingsSection(self) -> str:
-        """设置页刚建好时取走待切的分类（读一次就清空）。"""
-        value = self._pending_settings_section
-        self._pending_settings_section = ""
-        return value
-
-    @Slot(result=str)
-    def systemAccentColor(self) -> str:
-        """当前 Windows 用户的系统强调色（``#RRGGBB``）；读不到时返回空串。"""
-        return read_system_accent_color()
-
-    @Slot(result=bool)
-    def resetToDefaults(self) -> bool:
-        """清空全部配置；先备份，再把热键 / 托盘 / 启动项等副作用收回默认。"""
-        self._create_backup(manual=True, silent=True)
-        if not self.save(_default_config(), changed="all"):
-            self.showToast.emit("重置失败，原配置未改动", "error")
-            return False
-        self.notificationsChanged.emit()
-        self.applyRuntimeSettings()
-        self.showToast.emit("已重置全部配置", "success")
-        return True
-
-    @Slot(result=bool)
-    def restartApplication(self) -> bool:
-        """延迟 2 秒普通重启，给单实例锁留出释放时间。"""
-        if not restart_application():
-            self.showToast.emit("重启失败，可以看看日志", "error")
-            return False
-        QTimer.singleShot(0, QCoreApplication.quit)
-        return True
-
-    @Slot(result=bool)
-    def restartAsAdmin(self) -> bool:
-        if is_admin():
-            return self.restartApplication()
-        if not restart_elevated_delayed():
-            self.showToast.emit("提权重启失败，可以看看日志", "error")
-            return False
-        QTimer.singleShot(0, QCoreApplication.quit)
-        return True
-
-    def _write_app_mode(self, updates: dict[str, Any]) -> bool:
-        """写 appmodset.conf；安装目录不可写时退到数据目录的覆盖文件。
-
-        返回是否至少有一处写成功。修改 ``_app_mode_values`` 是让本次进程里
-        的 ``app_mode`` 立即反映新值，不用等重启。
-        """
-        ok = app_mode.update(self.app_mode_path.parent, updates)
-        if not ok:
-            override_dir = self.config_dir
-            if override_dir.resolve() != self.app_mode_path.parent.resolve():
-                ok = app_mode.update(override_dir, updates)
-        if ok:
-            self._app_mode_values.update(updates)
-        return ok
-
-    @Slot(str, result=bool)
-    def setUpdateChannel(self, channel: str) -> bool:
-        channel = channel if channel in app_mode.CHANNEL_VALUES else "stable"
-        settings = self._config["settings"]
-        if settings.get("updateChannel") == channel:
-            return True
-        previous = settings.get("updateChannel", "stable")
-        settings["updateChannel"] = channel
-        # appmodset.conf 是通道的单一来源：界面改了要同步写回去，否则重启后
-        # 又会被文件里的旧值覆盖。写不进去时把界面值退回去，不留「看起来
-        # 成功、重启变回去」的假象。
-        if not self._write_app_mode({"channel": channel}):
-            settings["updateChannel"] = previous
-            self.showToast.emit("更新通道没能保存，安装目录与数据目录都不可写", "error")
-            return False
-        return self.save(changed="settings")
-
-    @Slot(str, result=bool)
-    def setAutoUpdateMode(self, mode: str) -> bool:
-        """自动更新四档：off / notify / download / install。"""
-        mode = mode if mode in AUTO_UPDATE_MODES else "notify"
-        settings = self._config["settings"]
-        if settings.get("autoUpdateMode") == mode:
-            return True
-        settings["autoUpdateMode"] = mode
-        # 保留键同步成派生值：main.py 仍按 autoCheckUpdates 决定启动时检查。
-        settings["autoCheckUpdates"] = mode != "off"
-        return self.save(changed="settings")
-
-    @Slot(bool, result=bool)
-    def setAutoCheckUpdates(self, enabled: bool) -> bool:
-        """旧接口保留成薄包装：``updater.py`` / ``main.py`` 还在引用。"""
-        return self.setAutoUpdateMode("notify" if bool(enabled) else "off")
-
-    @Slot(str, result=bool)
-    def setUpdateMirror(self, mirror: str) -> bool:
-        mirror = mirror if mirror in ("github", "ghfast", "ghproxy") else "github"
-        if self._config["settings"].get("updateMirror") == mirror:
-            return True
-        self._config["settings"]["updateMirror"] = mirror
-        return self.save(changed="settings")
-
-    @Slot(bool, result=bool)
-    def setUpdateMirrorAuto(self, enabled: bool) -> bool:
-        enabled = bool(enabled)
-        if bool(self._config["settings"].get("updateMirrorAuto", True)) == enabled:
-            return True
-        self._config["settings"]["updateMirrorAuto"] = enabled
-        return self.save(changed="settings")
-
-    @Slot(result=bool)
-    def importConfig(self) -> bool:
-        path, _ = QFileDialog.getOpenFileName(
-            None, "导入配置", str(self.config_dir), "YAML (*.yaml *.yml)")
-        return bool(path) and self._read_from(Path(path))
-
-    @Slot(result=bool)
-    def exportConfig(self) -> bool:
-        path, _ = QFileDialog.getSaveFileName(
-            None, "导出配置", str(self.config_file), "YAML (*.yaml *.yml)")
-        return bool(path) and self._write_to(Path(path))
-
-    @Slot(result=str)
-    def pickFile(self) -> str:
-        """Native file picker used by the entry editor's "browse" button."""
-        path, _ = QFileDialog.getOpenFileName(None, "选择文件或程序", str(Path.home()))
-        return path or ""
-
-    @Slot(result=str)
-    def pickShortcut(self) -> str:
-        """挑一个开始菜单快捷方式（.lnk）。"""
-        start = str(Path(os.environ.get("APPDATA", "")) / "Microsoft" / "Windows"
-                    / "Start Menu" / "Programs")
-        path, _ = QFileDialog.getOpenFileName(
-            None, "选择快捷方式", start, "快捷方式 (*.lnk);;所有文件 (*)")
-        return path or ""
-
-    @Property("QVariantList", notify=startMenuAppsChanged)
-    def startMenuApps(self) -> list[dict]:
-        """最近一次扫描结果（界面绑定这个，不要在主线程里直接扫）。"""
-        if self._start_menu_view is None:
-            self._start_menu_view = [dict(item) for item in self._start_menu_apps]
-        return self._start_menu_view
-
-    @Property(bool, notify=startMenuLoadingChanged)
-    def startMenuLoading(self) -> bool:
-        return self._start_menu_loading
-
-    @Slot()
-    def refreshStartMenuApps(self) -> None:
-        """后台重新扫描开始菜单，完成后经 ``startMenuAppsChanged`` 通知。"""
-        if self._start_menu_loading:
-            return
-        # 先用内存 / 磁盘缓存秒开（不扫盘），再后台强制刷新。
-        quick = start_menu.cached_start_menu_apps()
-        if quick:
-            self._attach_cached_thumbs(quick)
-            self._start_menu_apps = quick
-            self._start_menu_view = None
-            self.startMenuAppsChanged.emit()
-        self._start_menu_loading = True
-        self.startMenuLoadingChanged.emit()
-        self._start_menu_token += 1
-        token = self._start_menu_token
-        self.startMenuAppsChanged.emit()
-
-        # 超时兜底：扫描卡住时也要把加载态放掉，否则对话框永远转圈。
-        self._start_menu_timeout += 1
-        timeout_token = self._start_menu_timeout
-
-        def expire() -> None:
-            if (timeout_token != self._start_menu_timeout
-                    or not self._start_menu_loading):
-                return
-            logger.warning("开始菜单扫描超时，先按空结果返回")
-            self._start_menu_loading = False
-            self.startMenuLoadingChanged.emit()
-            self.startMenuAppsChanged.emit()
-
-        QTimer.singleShot(20000, expire)
-
-        def worker() -> None:
-            try:
-                apps = start_menu.list_start_menu_apps(force=True)
-            except Exception:
-                logger.exception("开始菜单扫描失败")
-                apps = []
-            # 跨线程 emit 会自动排队到接收者所在线程（GUI）。
-            self._startMenuScanDone.emit(token, apps)
-
-        threading.Thread(target=worker, name="rin-start-menu", daemon=True).start()
-
-    def _apply_start_menu_apps(self, token: int, apps: list[dict[str, Any]]) -> None:
-        if token != self._start_menu_token:
-            return
-        # 已经在磁盘上的缩略图首帧就挂回去，对话框重开时不会先闪一列类型图标。
-        self._attach_cached_thumbs(apps)
-        self._start_menu_apps = apps
-        self._start_menu_view = None
-        self._start_menu_loading = False
-        self.startMenuLoadingChanged.emit()
-        self.startMenuAppsChanged.emit()
-        # 剩下的缩略图不在打开对话框的瞬间跑：先备好队列，等界面关闭后由
-        # startThumbnailQueue() 启动，避免一边浏览一边抽图标卡主线程。
-        self._thumb_queue = [app for app in apps if self._needs_thumb(app)]
-
-
-
-
-
-
-
-
-
-    @Slot(str, result="QVariantMap")
-    def parseShortcut(self, path: str) -> dict:
-        app = start_menu.parse_shortcut(path)
-        return dict(app) if app else {}
-
-    @Slot("QVariantMap", int, result=bool)
-    def addAppSlot(self, app: dict, row: int) -> bool:
-        """把开始菜单条目直接建成一格；扫描阶段拿到的图标会一并入库。"""
-        kind = str(app.get("kind") or "lnk")
-        name = str(app.get("name") or "").strip()
-        target = str(app.get("target") or "").strip()
-        if not target:
-            return False
-        if kind == "uwp":
-            action = {"type": "uwp", "target": target, "arguments": "",
-                      "working_dir": "", "run_as": "user", "keyboard_steps": []}
-        elif kind == "wsl":
-            action = {"type": "cmd", "target": target,
-                      "arguments": str(app.get("arguments") or ""),
-                      "working_dir": "", "run_as": "user", "keyboard_steps": []}
-        else:
-            action = {"type": "file", "target": target,
-                      "arguments": str(app.get("arguments") or ""),
-                      "working_dir": str(app.get("working_dir") or ""),
-                      "run_as": "user", "keyboard_steps": []}
-        icon = ""
-        source_icon = str(app.get("icon") or "")
-        if source_icon.startswith("file:"):
-            # 扫描阶段已经定位到真实图片：UWP 的包清单图标、WSA 的 LocalState .ico。
-            # 直接入库，不再从 target 里瞎猜。
-            icon = self._icon_from_path(
-                Path(source_icon[len("file:"):]), notify=False)
-        elif kind in ("lnk", "wsa"):
-            # 没有现成图片时退回快捷方式：WSA 的正确图标在 .lnk 的 IconLocation
-            # 里，传 target 只会拿到 WsaClient.exe 的通用图标。
-            icon = self._extract_icon_file(
-                str(app.get("source") or target), notify=False)
-        payload = {"kind": SLOT_ACTION, "label": name, "icon": icon, "action": action}
-        return self.addLauncherSlot(int(row), payload)
-
-    @Slot("QVariantMap")
-    def executeAction(self, action: dict) -> None:
-        name = action.get("name", "")
-        if self.action_executor is None:
-            self.showToast.emit("动作执行器未初始化", "error")
-            return
-        # 启动程序 / 打开网址也可能卡在 shell 解析或网络路径上；统一放后台线程，
-        # 小窗点击后立刻回收事件，不再等动作跑完。
-        if action.get("type") in ("keyboard", "keymouse"):
-            self.showToast.emit(f"按键序列已开始: {name}", "info")
-        threading.Thread(
-            target=self._execute_action_worker,
-            args=(dict(action), name), name="rin-action", daemon=True,
-        ).start()
-
-    def _execute_action_worker(self, action: dict, name: str) -> None:
-        try:
-            ok = self.action_executor.execute(action) if self.action_executor else False
-        except Exception:
-            logger.exception("Background action failed")
-            ok = False
-        self.showToast.emit(
-            f"已执行: {name}" if ok else f"执行失败: {name}",
-            "success" if ok else "error")
-
-    @Slot("QVariantMap", result=bool)
-    def runLauncherSlot(self, slot: dict) -> bool:
-        """执行小窗上的一个槽位。
-
-        ``tool`` 类槽位牵扯窗口操作，由 QML 自己处理；这里只管能把活儿干完的
-        ``action`` / ``path``。
-        """
-        kind = str(slot.get("kind") or "")
-        if kind == SLOT_ACTION:
-            inline = slot.get("action")
-            if not isinstance(inline, dict) or not inline:
-                self.showToast.emit("这一格还没有配置动作", "warning")
-                return False
-            if inline.get("type") != "keyboard" \
-                    and not str(inline.get("target") or "").strip():
-                self.showToast.emit("这一格还没有配置目标", "warning")
-                return False
-            payload = dict(inline)
-            payload["name"] = str(slot.get("name") or "")
-            self.executeAction(payload)
-            return True
-        if kind == SLOT_PATH:
-            return self.openSlot(str(slot.get("path") or ""))
-        return False
-
-    @Slot("QVariantMap", result=bool)
-    def runLauncherSlotAsAdmin(self, slot: dict) -> bool:
-        """右键「以管理员身份运行」：只对 file / cmd 动作有意义。"""
-        kind = str(slot.get("kind") or "")
-        inline = slot.get("action")
-        if kind != SLOT_ACTION or not isinstance(inline, dict) or not inline:
-            self.showToast.emit("这一格没有可提权运行的动作", "warning")
-            return False
-        action_type = str(inline.get("type") or "")
-        if action_type not in ("file", "cmd"):
-            self.showToast.emit("只有程序或命令动作支持管理员运行", "warning")
-            return False
-        payload = dict(inline)
-        payload["run_as"] = "admin"
-        payload["name"] = str(slot.get("name") or "")
-        self.executeAction(payload)
-        return True
-
-    @Slot(int, int)
-    def requestEditSlot(self, row: int, index: int) -> None:
-        """小窗右键「编辑」→ main.py 打开启动台编辑窗口并定位到这一格。"""
-        self.editSlotRequested.emit(int(row), int(index))
-
-    @Slot(result="QVariantList")
-    def refreshRemovableDevices(self) -> list[dict]:
-        """右键「刷新」：丢掉 U 盘缓存再读一次。"""
-        self._removable_cache = None
-        return self.getRemovableDevices()
-
-    # ------------------------------------------------------------------
-    # Shell integration
     # ------------------------------------------------------------------
     @Slot()
     def openConfigFolder(self) -> None:
@@ -2198,7 +1188,15 @@ class ConfigManager(BackupMixin, NotifyMixin, ThumbsMixin, QObject):
 
     @Slot(result="QVariantMap")
     def getRuntimeInfo(self) -> dict[str, Any]:
-        """关于页要显示的运行环境信息（含可一键复制的诊断文本）。"""
+        """关于页要显示的运行环境信息（含可一键复制的诊断文本）。
+
+        结果在进程内缓存：1.2.11 及更早每次实例化「关于」页都会同步跑 WMI
+        caption 查询与 git 子进程，切一次页卡 250 ms 以上，装 360 的机器上
+        还会更久。进程运行期这些值不会变。
+        """
+        cached = getattr(self, "_runtime_info_cache", None)
+        if cached is not None:
+            return dict(cached)
         import platform
 
         from PySide6 import __version__ as pyside_version
@@ -2257,7 +1255,8 @@ class ConfigManager(BackupMixin, NotifyMixin, ThumbsMixin, QObject):
             f"Config: {self.config_dir}\n"
             f"Log: {log_file}"
         )
-        return info
+        self._runtime_info_cache = info
+        return dict(info)
 
     @staticmethod
     def _reveal(path: Path) -> None:

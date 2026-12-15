@@ -1,7 +1,5 @@
 """更新包完整性、安装清单与中断标记。"""
 
-from __future__ import annotations
-
 import json
 import subprocess
 import sys
@@ -10,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from rin_launcher import __version__ as APP_VERSION
 from rin_launcher.config_manager import ConfigManager
 from rin_launcher.updater import (
     MANIFEST_NAME,
@@ -252,3 +251,79 @@ def test_repair_restore_without_repair_zip_fails(tmp_path: Path):
         capture_output=True, text=True, encoding="utf-8", errors="replace",
         timeout=120, check=False)
     assert result.returncode != 0
+
+def test_install_script_places_repair_archive_with_overwrite_and_retry():
+    """repair.zip 覆盖落盘必须可重试，失败要留痕（repair-failed）。"""
+    script = UpdateManager._install_script()
+    assert "[System.IO.File]::Copy($RepairNext, $repairDest, $true)" in script
+    assert "repair-retry" in script
+    assert "repair-failed" in script
+    assert "repair-skipped" in script
+
+
+def _write_update_zip(path: Path, version: str = APP_VERSION) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(path, "w") as bundle:
+        bundle.writestr("RinLauncher.exe", b"exe")
+        bundle.writestr(
+            MANIFEST_NAME,
+            json.dumps({"version": version, "files": {}}))
+    return path
+
+
+def test_recover_repair_archive_from_previous_updater_leftover(qapp, tmp_path, monkeypatch):
+    """从 1.2.10 升级上来：旧更新器不落 repair.zip，但下载包还留在 updates/。"""
+    app_root = tmp_path / "install"
+    app_root.mkdir()
+    config_dir = tmp_path / "config"
+    archive = _write_update_zip(config_dir / "updates" / f"RinLauncher-{APP_VERSION}.zip")
+    expected = archive.read_bytes()
+    monkeypatch.setattr(UpdateManager, "_app_root", staticmethod(lambda: app_root))
+    manager = UpdateManager(ConfigManager(config_dir=config_dir))
+    repair = app_root / REPAIR_ARCHIVE
+    assert repair.is_file()
+    assert repair.read_bytes() == expected
+    assert not archive.exists()
+    assert manager.canRepair is True
+
+
+def test_recover_repair_archive_uses_stale_repair_next(qapp, tmp_path, monkeypatch):
+    """安装脚本落盘被打断时留下的 repair-next.zip：启动时补成 repair.zip。"""
+    app_root = tmp_path / "install"
+    app_root.mkdir()
+    config_dir = tmp_path / "config"
+    staged = _write_update_zip(config_dir / "updates" / "repair-next.zip")
+    expected = staged.read_bytes()
+    monkeypatch.setattr(UpdateManager, "_app_root", staticmethod(lambda: app_root))
+    manager = UpdateManager(ConfigManager(config_dir=config_dir))
+    assert (app_root / REPAIR_ARCHIVE).read_bytes() == expected
+    assert not staged.exists()
+    assert manager.canRepair is True
+
+
+def test_recover_repair_archive_ignores_other_version(qapp, tmp_path, monkeypatch):
+    app_root = tmp_path / "install"
+    app_root.mkdir()
+    config_dir = tmp_path / "config"
+    _write_update_zip(config_dir / "updates" / "RinLauncher-1.0.0.zip", version="1.0.0")
+    monkeypatch.setattr(UpdateManager, "_app_root", staticmethod(lambda: app_root))
+    manager = UpdateManager(ConfigManager(config_dir=config_dir))
+    assert not (app_root / REPAIR_ARCHIVE).exists()
+    assert manager.canRepair is False
+
+
+def test_result_file_reports_repair_failure(qapp, tmp_path, monkeypatch):
+    app_root = tmp_path / "install"
+    app_root.mkdir()
+    config_dir = tmp_path / "config"
+    config = ConfigManager(config_dir=config_dir)
+    config.log_dir.mkdir(parents=True, exist_ok=True)
+    (config.log_dir / "update-apply.txt").write_text(
+        "start\nrepair-failed cannot place repair.zip\ncopied\nstarted\nOK\n",
+        encoding="utf-8")
+    monkeypatch.setattr(UpdateManager, "_app_root", staticmethod(lambda: app_root))
+    manager = UpdateManager(config)
+    note = manager.takeStartupNote()
+    assert "repair.zip" in note
+    assert "repair.zip" in manager.lastError
+    assert manager.state != "error"

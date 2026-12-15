@@ -6,8 +6,6 @@
 2. 清单读不到 / Logo 路径解析失败时直接返回空串，其实包目录里就有可用图标。
 """
 
-from __future__ import annotations
-
 from rin_launcher import start_menu
 
 

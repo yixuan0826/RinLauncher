@@ -1,7 +1,5 @@
 """系统控制：依赖缺失 / 非 Windows 时必须安静降级，不能阻断启动。"""
 
-from __future__ import annotations
-
 import types
 
 

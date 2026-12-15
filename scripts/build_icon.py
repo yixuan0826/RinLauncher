@@ -8,8 +8,6 @@ so the mark is rendered into an alpha mask and refilled in white on top of the
 Fluent accent tile — that is what turns it into a usable Windows app icon.
 """
 
-from __future__ import annotations
-
 import struct
 import sys
 from pathlib import Path

@@ -13,8 +13,6 @@ Nuitka 不会设置 ``sys.frozen``，而是在每个编译过的模块里注入 
 * onedir / Nuitka standalone 两者都指向 exe 同级。
 """
 
-from __future__ import annotations
-
 import logging
 import sys
 from pathlib import Path

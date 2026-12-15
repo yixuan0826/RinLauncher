@@ -8,8 +8,6 @@ region 用的是**物理像素**，所以逻辑尺寸与半径都要乘 DPR；�
 Win10 真机复测仍在人工清单里。
 """
 
-from __future__ import annotations
-
 from pathlib import Path
 
 from rin_launcher import effects

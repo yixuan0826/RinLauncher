@@ -1,7 +1,5 @@
 """图标提取：快捷方式的 IconLocation 优先于目标程序。"""
 
-from __future__ import annotations
-
 from pathlib import Path
 
 from PySide6.QtGui import QImage, QPixmap

@@ -1,6 +1,6 @@
 # AGENTS.md — Rin Launcher 接手指南
 
-> 面向下一位接手的 AI / 工程师。最后更新：2026-12-12，基线 `v1.2.11-pre`（commit 见 `git log`）。
+> 面向下一位接手的 AI / 工程师。最后更新：2026-12-15，基线 `v1.2.12-pre`（commit 见 `git log`）。
 > 发布形态已定案：只有便携 zip，无安装器、无签名（见第 2 节）。
 > 规则优先级：用户当场指令 > 本文件 > 个人偏好。不确定就查代码 / 官方文档，不要凭记忆断言。
 
@@ -8,7 +8,8 @@
 
 Windows 10/11 启动台：常驻右下角的小窗、托盘、全局热键、启动台编辑、设置、自动更新和独立恢复模式。技术栈：
 
-- Python 3.15（`requires-python = ">=3.15"`）；PySide6 >= 6.6,< 6.14（当前验证 6.12.1）
+- Python 3.15（`requires-python = ">=3.15"`）；PySide6 >= 6.12.1,< 6.14（当前验证 6.12.1）
+- 1.2.12 起不加 `from __future__ import annotations`（PEP 649 默认惰性注解），多异常 except 用 PEP 758 无括号写法
 - QML + RinUI 0.5.0（`rinui==0.5.0`，补丁记录见 `docs/rinui-local-patches.md`）
 - Nuitka standalone 打包，UPX 只压主 exe（见硬约束 4）；GitHub Actions：`main` 跑 CI，`v*` tag 跑 Release
 
@@ -45,6 +46,9 @@ Windows 10/11 启动台：常驻右下角的小窗、托盘、全局热键、启
 8. **`repair.zip` 是运行期产物，不进发布包**。安装脚本在校验通过后把它从
    `<数据目录>/updates/repair-next.zip` 移进安装目录，只留最近一份；
    `scripts/build_zip.py` 必须把它排除在外。别把它当成第二个发布资产。
+  1.2.12 起 `repair-next.zip` 不归 cleanup/autoclean 管（清理误删会让修复能力丢失）；
+  安装脚本失败会写 `repair-failed` / 缺包写 `repair-skipped`，启动时缺 `repair.zip` 会先从
+  updates 里的同版本发布包补生成（`updater_repair.UpdaterRepairMixin`）。
 9. **`scripts/repair.ps1` 保持 ASCII-only**。Windows PowerShell 5.1 在没有 BOM
    时按系统代码页解析这个文件，写进中文会直接语法错误 —— 而它正是「程序完全
    起不来时唯一的救命脚本」。`tests/test_update_integrity.py` 会逐字节校验。
@@ -52,12 +56,15 @@ Windows 10/11 启动台：常驻右下角的小窗、托盘、全局热键、启
 ## 3. 目录与职责
 
 ```text
-rin_launcher/   后端。__init__.py 是版本号唯一来源；main.py 入口与启动模式；config_manager
-                配置与 QML 契约（备份 / 通知 / 缩略图是它的 mixin）；app_mode / updater /
-                elevation / runtime / single_instance / logging_setup 各管一块；其余按功能分。
+rin_launcher/   后端。__init__.py 是版本号唯一来源；main.py 入口与启动模式（日志 / 字体 /
+                托盘桥在 main_support.py）；config_manager 配置与 QML 契约（mixin：备份 /
+                通知 / 缩略图 / config_launcher 启动台槽位图标 / config_system 恢复重启）；
+                updater.py 状态机（脚本模板在 updater_scripts.py，repair.zip 自愈在
+                updater_repair.py）；app_mode / elevation / runtime / single_instance /
+                logging_setup 各管一块；其余按功能分。
 qml/            CompactWindow（小窗，别随便加 QtQuick.Window）、LauncherEditorWindow、
                 SettingsWindow、RecoveryWindow、OobeWindow；pages/ components/ dialogs/。
-scripts/        build_nuitka / build_zip / build_manifest / lint_qml / check_qml_load / verify_ui / bench_frozen / repair.ps1
+scripts/        build_nuitka / build_zip / build_manifest / lint_qml / check_qml_load / verify_ui / verify_modes / bench_frozen / repair.ps1
 tests/ docs/    pytest（改行为必须补回归测试）；Nuitka 迁移、RinUI 补丁等长文档。
 .github/        ci.yml（main）、release.yml（v* tag）。
 ```
@@ -341,6 +348,17 @@ $rel.assets | Select-Object name, size, digest
     `settings-about.png` 就存成了存储页）。按 `SettingsWindow.currentPageUrl` 轮询到目标
     页 URL 再抓；页面循环也要覆盖满 9 页，别写成 `range(8)`。
 
+22. **Windows 子进程输出不要先试 `utf-16-le`**。GBK / CP1252 的系统代码页输出字节数为偶数时会被
+    「成功」解成 UTF-16 乱码（1.2.11 的 `_decode` 就踩了）。只有带 BOM 或 NUL 字节才按
+    UTF-16 解；PowerShell 命令自己先 `[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)`。
+23. **`save()` 内容没变不写盘**（`config.yaml` 与 RinUI 的 `rin_ui.json` 都是）。显式恢复备份要走
+    `save(..., force=True)`，否则写失败测试会被「跳过写盘」骗过；`config.yaml.bak.*` 轮转有
+    5 分钟限频（`backups.ROTATE_MIN_INTERVAL`），测试要改内容或把这个常量调 0。
+24. **关于页的运行环境信息进程内缓存**（`ConfigManager._runtime_info_cache`）。别在 QML 页面
+    里反复同步调 `getRuntimeInfo()`；WMI caption 由 `main._prefetch_os_caption` 后台预热。
+25. **QML 上下文属性在窗口销毁时可能先变成 null**。绑定里读 `ConfigManager.xxx` 前先判
+    `typeof ConfigManager !== "undefined" && ConfigManager`，否则关闭窗口时刷 TypeError。
+
 ## 11. 当前基线与最近工作
 
 ### 11.1 最近完成
@@ -360,8 +378,9 @@ Win10 上不铺系统材质、靠 region 加关掉 DWM 非客户区渲染出圆�
 
 ### 11.2 当前发布基线
 
-每次发版后只更新这一节，历史数字不要往回改：tag / Release `v1.2.11-pre`；测试 368 passed，
-qmllint 与 `check_qml_load` 各 59 个文件 0 失败；体积与 SHA-256 以 Release 页为准。
+每次发版后只更新这一节，历史数字不要往回改：tag / Release `v1.2.12-pre`；测试 374 passed，
+qmllint 与 `check_qml_load` 各 58 个文件 0 失败；体积与 SHA-256 以 Release 页为准。
+1.2.12 取消了启动台搜索与 `pypinyin`，搜索只剩「开始菜单选取」里按名称的 Unicode 正则过滤。
 
 ### 11.3 下一步建议
 

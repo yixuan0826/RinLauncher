@@ -5,8 +5,6 @@ reason 名字映射、提权探测的降级、``describe_tray_support`` 的键�
 右键去重时间窗，以及 ``TrayMenuBridge`` 能否把坐标原样送进 QML。
 """
 
-from __future__ import annotations
-
 from PySide6.QtWidgets import QSystemTrayIcon
 
 from rin_launcher import tray

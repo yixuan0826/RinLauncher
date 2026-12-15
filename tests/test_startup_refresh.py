@@ -5,8 +5,6 @@ daemon，``ConfigManager`` 先析构，回调后到。修法两条腿：``main()
 等完在途刷新；回调侧对已析构对象不发信号。
 """
 
-from __future__ import annotations
-
 import threading
 import time
 

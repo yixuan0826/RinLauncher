@@ -4,8 +4,6 @@
 外部数据的清洗规则放这里。这一层刻意不 import Qt，可以脱离 QApplication 单测。
 """
 
-from __future__ import annotations
-
 from pathlib import Path
 from typing import Any
 
@@ -79,7 +77,7 @@ def _clamp_int(raw: Any, default: int, low: int, high: int) -> int:
     """把外部写进来的整数夹到安全区间；写坏了就用默认值。"""
     try:
         value = int(raw)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return default
     return max(low, min(high, value))
 
@@ -89,7 +87,7 @@ def _slot_row(item: Any, fallback: int) -> int:
     if isinstance(item, dict):
         try:
             return int(item.get("row", fallback))
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             pass
     return fallback
 
@@ -110,7 +108,7 @@ def _step_duration(raw: Any) -> float:
     """把步骤里的延迟修成 >= 0 的秒数；写坏了就当 0。"""
     try:
         return max(0.0, float(raw))
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return 0.0
 
 
@@ -118,7 +116,7 @@ def _step_vk(raw: Any) -> int:
     """把步骤里的虚拟键码修成 0-255 的整数；没有或写坏了就当 0（改用名称）。"""
     try:
         vk = int(raw)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return 0
     return vk if 0 < vk < 256 else 0
 

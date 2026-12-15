@@ -8,8 +8,6 @@
 这条主路径。数字只适合在同一台机器上做前后对比。
 """
 
-from __future__ import annotations
-
 import os
 import sys
 import time

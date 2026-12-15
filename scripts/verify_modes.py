@@ -6,8 +6,6 @@
 # 先补 sys.path 再导入项目包，导入顺序由这里显式豁免。
 # ruff: noqa: E402, I001
 
-from __future__ import annotations
-
 import json
 import shutil
 import sys

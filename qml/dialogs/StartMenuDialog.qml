@@ -23,16 +23,15 @@ AppDialog {
     closeOnScrim: false
 
     readonly property int selectedCount: Object.keys(selected).length
-    // 普通快捷方式 / UWP / WSA / WSL 合并成一张列表：都按名字排序，搜索框
-    // 一视同仁；类型只作为右侧的小标签，不再用分页把用户切来切去。
-    readonly property var visibleApps: apps.filter(function (app) {
-        var query = searchField.text.trim().toLowerCase()
-        if (query.length === 0) return true
-        return (app.name + " " + app.target + " " + app.arguments + " "
-                + (app.source || "")).toLowerCase().indexOf(query) >= 0
-    })
+    // 搜索只在开始菜单选择框里提供：按应用名称做 Unicode 正则匹配（大小写
+    // 不敏感，由后端 Python re 执行，匹配结果回传）；非法正则按字面量回退
+    // 并在搜索框下方提示。普通快捷方式 / UWP / WSA / WSL 合并成同一张列表。
+    property var filterResult: ({ apps: [], message: "" })
+    readonly property var visibleApps: filterResult.apps || []
+    readonly property string filterMessage: String(filterResult.message || "")
 
     onAboutToShow: reload()
+    onAppsChanged: refreshFilter()
 
     onVisibleChanged: {
         if (!visible) {
@@ -44,7 +43,12 @@ AppDialog {
     function reload() {
         selected = ({})
         apps = ConfigManager.startMenuApps
+        refreshFilter()
         ConfigManager.refreshStartMenuApps()
+    }
+
+    function refreshFilter() {
+        filterResult = ConfigManager.searchStartMenu(dialog.apps, searchField.text)
     }
 
     Connections {
@@ -125,14 +129,20 @@ AppDialog {
         Layout.fillHeight: true
         spacing: 10
 
+        ColumnLayout {
+            Layout.fillWidth: true
+            spacing: 6
+
         RowLayout {
             Layout.fillWidth: true
             spacing: 8
 
             TextField {
                 id: searchField
+                objectName: "startMenuSearchField"
                 Layout.fillWidth: true
-                placeholderText: qsTr("搜索应用…")
+                placeholderText: qsTr("按名称搜索（支持正则表达式）…")
+                onTextChanged: dialog.refreshFilter()
             }
             Button {
                 text: qsTr("浏览 .lnk…")
@@ -154,6 +164,19 @@ AppDialog {
                 ToolTip.text: qsTr("重新扫描")
                 onClicked: dialog.reload()
             }
+        }
+
+        Text {
+            objectName: "startMenuSearchHint"
+            Layout.fillWidth: true
+            // 不用 visible 绑定：ColumnLayout 里高度直接跟着文本走，空串时占 0 高。
+            Layout.preferredHeight: text.length > 0 ? implicitHeight : 0
+            opacity: text.length > 0 ? 1 : 0
+            wrapMode: Text.Wrap
+            typography: Typography.Caption
+            color: Theme.currentTheme.colors.textSecondaryColor
+            text: String(dialog.filterResult.message || "")
+        }
         }
 
         Frame {
@@ -268,7 +291,9 @@ AppDialog {
 
             BusyIndicator {
                 anchors.centerIn: parent
-                visible: ConfigManager.startMenuLoading && appList.count === 0
+                // 窗口销毁时 ConfigManager 上下文属性会先变成 null，绑定重算不能裸读。
+                visible: (typeof ConfigManager !== "undefined" && ConfigManager)
+                    ? (ConfigManager.startMenuLoading && appList.count === 0) : false
                 running: visible
             }
 
@@ -280,7 +305,9 @@ AppDialog {
                 wrapMode: Text.Wrap
                 typography: Typography.Caption
                 color: Theme.currentTheme.colors.textSecondaryColor
-                text: qsTr("没有找到应用。换个关键词，或手动选择 .lnk。")
+                text: String(dialog.filterResult.message || "").length > 0
+                    ? qsTr("按字面量也没有匹配到这个名称。")
+                    : qsTr("没有匹配的应用名称。可以调整正则表达式，或手动选择 .lnk。")
             }
         }
     }

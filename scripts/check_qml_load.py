@@ -13,8 +13,6 @@ Qt 自己在 QQmlComponent 编译阶段就会抛
 用法：``python scripts/check_qml_load.py``；有问题时非零退出。
 """
 
-from __future__ import annotations
-
 import importlib.util
 import os
 import sys

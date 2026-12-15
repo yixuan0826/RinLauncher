@@ -5,8 +5,6 @@
 入口，图标相关的异常与落盘逻辑集中在这里。
 """
 
-from __future__ import annotations
-
 import logging
 import shutil
 import uuid

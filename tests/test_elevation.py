@@ -1,7 +1,5 @@
 """UAC 结构与 Nuitka 下的重启目标。"""
 
-from __future__ import annotations
-
 import ctypes
 import subprocess
 import sys

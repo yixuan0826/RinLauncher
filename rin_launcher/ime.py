@@ -14,8 +14,6 @@
 只声明 ``KEYBDINPUT`` 会让 ``cbSize`` 不对，``SendInput`` 直接返回 0、什么都不发。
 """
 
-from __future__ import annotations
-
 import ctypes
 import logging
 import sys
@@ -104,7 +102,7 @@ def _handle(value: object) -> int:
         return 0
     try:
         return int(value)  # type: ignore[arg-type]
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return 0
 
 

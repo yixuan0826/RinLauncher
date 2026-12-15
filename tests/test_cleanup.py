@@ -1,7 +1,5 @@
 """可清理文件扫描与删除（不启 Qt）。"""
 
-from __future__ import annotations
-
 from pathlib import Path
 
 from rin_launcher import cleanup
@@ -37,7 +35,11 @@ def test_scan_finds_each_kind_and_sums_bytes(tmp_path):
 
     assert set(item["kind"] for item in info["items"]) == {
         "legacy", "backup", "update", "thumb"}
-    assert info["bytes"] == 10 + 5 + 3 + 7 + 2 + 4 + 1 + 1 + 6 + 8
+    # repair-next.zip 是更新器管理的修复包源，不归 autoclean 管。
+    assert info["bytes"] == 10 + 5 + 3 + 7 + 2 + 4 + 1 + 1 + 8
+    names = {item["name"] for item in info["items"]}
+    assert "repair-next.zip" not in names
+    assert (config / "updates" / "repair-next.zip").is_file()
     for item in info["items"]:
         assert item["name"]
         assert Path(item["path"]).is_absolute()
@@ -102,6 +104,8 @@ def test_scan_after_run_is_clean(tmp_path):
     result = cleanup.run(info["items"])
     assert result["failed"] == []
     assert cleanup.scan(app_root, config) == {"items": [], "bytes": 0}
+    # 清理不能顺手把修复包源删掉（1.2.11 的 autoclean 就误删过它）。
+    assert (config / "updates" / "repair-next.zip").is_file()
 
 
 def test_cleanup_module_does_not_import_qt():

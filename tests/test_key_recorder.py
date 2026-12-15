@@ -1,7 +1,5 @@
 """按键录制：原始事件 -> 可回放步骤的分类规则。"""
 
-from __future__ import annotations
-
 from rin_launcher.key_recorder import _build_steps
 
 

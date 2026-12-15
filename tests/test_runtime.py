@@ -1,7 +1,5 @@
 """运行期路径：Nuitka 默认把 sys.executable 指到 <安装目录>\\python.exe，必须归一。"""
 
-from __future__ import annotations
-
 import json
 import subprocess
 import sys

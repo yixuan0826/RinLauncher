@@ -4,8 +4,6 @@
 ``updater.py`` 只负责状态机、下载与安装。
 """
 
-from __future__ import annotations
-
 import html
 import re
 from typing import Any

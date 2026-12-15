@@ -17,8 +17,6 @@ Keeping that layout is important: ``RinLauncher.zip`` is the self-update
 payload, and the installer/updater both expect the exe at the zip root.
 """
 
-from __future__ import annotations
-
 import argparse
 import os
 import re
@@ -174,11 +172,10 @@ def build_command(*, zig: bool, report: bool) -> list[str]:
         f"--include-data-dir={ROOT / 'qml'}=qml",
         f"--include-data-dir={ROOT / 'assets'}=assets",
         f"--include-data-file={ROOT / 'scripts' / 'repair.ps1'}=repair.ps1",
-        # pip 包里的非 Python 文件（RinUI 的 QML/字体/主题、WinRT 投影表、
-        # pypinyin 词库）不会自动进入 standalone 目录。
+        # pip 包里的非 Python 文件（RinUI 的 QML/字体/主题、WinRT 投影表）
+        # 不会自动进入 standalone 目录。
         "--include-package-data=RinUI",
         "--include-package-data=winrt",
-        "--include-package-data=pypinyin",
         "--include-package=RinUI",
         "--include-package=rin_launcher",
         f"--nofollow-import-to={','.join(NOFOLLOW)}",

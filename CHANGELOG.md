@@ -4,6 +4,79 @@
 [Releases](https://github.com/yixuan0826/RinLauncher/releases)。
 1.2.4-pre 起所有版本都只发布便携 `RinLauncher.zip`，不提供安装器、未签名，SmartScreen 提示属预期。
 
+## 1.2.12-pre（Remielle / 1.3.0 预发布）— 2026-12-15
+
+> **预发布**：这一版把上一轮挖下的几处坑填掉并清掉历史包袱：`repair.zip` 生成链路可自愈，
+> 设置 / 更新页卡顿的多处根因修复，启动台搜索与 `pypinyin` 整体移除、只在「开始菜单选取」
+> 里保留按名称的 Unicode 正则过滤，三大超长模块拆成 mixin，依赖与 Python 3.15 语法全面
+> 对齐，CI 升到 Node.js 24 世代的 actions。资产仍为 `RinLauncher.zip`，不提供安装器、未签名。
+>
+> 说明：自本版起「拼音搜索 / 启动台编辑页搜索」与 `pypinyin` 已整体删除，历史段落中与它们
+> 相关的记载只作为版本归档保留，不再代表当前行为。
+
+### 修复
+
+- **`repair.zip` 没有生成**。安装脚本原来用单次 `Move-Item` 落盘，一旦被实时防护或旧文件占用
+  打断就只写一行 `repair-failed` 且没人读；残留的 `repair-next.zip` 又会被下次启动的
+  autoclean 当作垃圾删掉。现在：安装脚本改用 `[System.IO.File]::Copy(..., $true)` 覆盖
+  写并重试 3 次、校验字节长度，失败写 `repair-failed` / 缺包写 `repair-skipped`；
+  `cleanup.UPDATE_FILES` 不再包含 `repair-next.zip`（手动清理与启动清理都不碰它）；
+  启动时若安装目录缺 `repair.zip`，会从 updates 里的本次下载包 / 旧版更新器留下的
+  `RinLauncher-<版本>.zip` / 残留 `repair-next.zip` 中校验出「当前版本的完整发布包」补生成；
+  更新结果日志里的 `repair-failed` 会明确提示到更新页，不再静默。
+- **设置界面 / 更新页卡顿明显**。三个根因一起处理：`getRuntimeInfo()` 每次实例化「关于」页
+  都会重新执行 WMI caption 查询与 git 子进程（多则几百毫秒），现在进程内缓存并在启动
+  9 秒后后台预热 WMI；设置窗口把 RinUI `pushEnter` 的 667 ms 过渡压到 200 ms；启动后
+  窗口预热、配置监听、任务计划查询、更新检查都往后错开（2.5 / 6 / 8 / 14 / 18 s 或 16 s），
+  系统控制条轮询 2 s → 3 s。本机 offscreen 实测：关于页实例化 250 ms+ → 13 ms，
+  设置窗口首次创建 1374 → 901 ms，小窗首次创建 1124 → 656 ms。
+- **开始菜单选择框的 Unicode 文本乱码 / 匹配错误**。`start_menu._decode()` 原来把
+  `utf-16-le` 排在 `mbcs` 之前，GBK / CP1252 等系统代码页输出只要字节数为偶数就会被
+  「成功」解成 UTF-16 乱码（`启动` 变怪字）；现在只在有 NUL 字节或 BOM 时才按 UTF-16
+  解码，其余严格 UTF-8 → 系统 ANSI → latin-1。`Get-StartApps` 强制控制台 UTF-8 输出。
+- **重复写盘触发实时防护顿挫（360 国际版偶发卡顿）**：`config.yaml` 内容没变不再落盘也
+  不再轮转备份；`config.yaml.bak.*` 轮转至少间隔 5 分钟；RinUI 每次窗口激活的
+  `save_config` 内容未变直接跳过。不改系统安全设置、不检测也不绕过任何安全软件，
+  只减少无意义的子进程 / 脚本与文件写入触发。
+- 更新完成提示、修复失败提示与 `repair.zip` 重新生成的状态都写进启动日志；关闭
+  `StartMenuDialog` 时 `ConfigManager` 已为 null 的绑定 TypeError 也补了判空。
+
+### 移除与重做
+
+- **启动台搜索整体砍掉**：删除 `rin_launcher/search.py`、`ConfigManager.searchSlots()`、
+  `qml/components/SlotSearchResults.qml` 与启动台编辑页顶部搜索框（`slotSearchField`）。
+- **开始菜单选取功能改为按名称的简单正则搜索**：`start_menu.filter_apps()` +
+  `ConfigManager.searchStartMenu()`，只匹配应用名称，Python `re.IGNORECASE` 原生
+  Unicode 安全；空模式返回全部；非法正则（如单个 `(`）按字面量回退并在搜索框下方提示
+  「正则表达式无效，已按普通文本匹配」。
+- **`pypinyin` 及配套内容全部移除**：`requirements.txt`、`pyproject.toml`、
+  `build_nuitka.py` 的 `--include-package-data=pypinyin`、鸣谢页、测试与文档现行描述
+  均不再引用，不留兼容层。
+
+### 工程
+
+- **依赖对齐**：`requirements.txt` 与 `pyproject.toml` 同步为本机实测下限
+  （PySide6>=6.12.1,<6.14、PyYAML>=6.0.4、pynput>=1.8.2、watchdog>=7.1.1,<8、
+  pywin32>=312、pycaw>=20260927、comtypes>=1.5.0、WinRT 10.0.28000.2957）。
+- **拥抱 Python 3.15 语法**：93 个文件去掉冗余的 `from __future__ import annotations`
+  （PEP 649 起注解默认惰性）、44 处 `except (A, B):` 改写为 PEP 758 的无括号写法、
+  类型别名改用 PEP 695 `type` 语句，并按 py315 目标跑通 ruff `UP` 规则。
+- **模块拆解**（QML 接口名全部不变）：
+  `config_manager.py` 2297 → 1303 行，拆出 `config_launcher.py`（LauncherMixin，启动台槽位 /
+  图标 / 存储）与 `config_system.py`（SystemMixin，恢复 / 重启 / 更新通道入口）；
+  `updater.py` 1618 → 1372 行，拆出 `updater_scripts.py`（PowerShell 脚本模板）与
+  `updater_repair.py`（repair.zip 校验与自愈）；`main.py` 1219 → 1092 行，拆出
+  `main_support.py`（日志 / 崩溃钩子 / 内嵌字体 / 托盘桥）。
+- **性能与 UPX**：UPX 继续只压主 exe 的 `--best`（此前 A/B 已证 `--lzma` 解压更慢，
+  为冷启动不回头；不压 `.pyd` / Qt DLL、不启用 `--upx-all` 的 CFG 红线不变）；
+  启动阶段通过缓存、延迟预热与去重写盘缩短首帧与切页等待。
+- **CI**：`actions/checkout@v4 → v7`、`actions/setup-python@v5 → v7`、
+  `softprops/action-gh-release@v2 → v3`（Node.js 20 过期问题的根治），作业加 30 分钟
+  超时，pip 关闭版本检查。本版本 QML 文件 58 个（少了 SlotSearchResults），
+  qmllint 与 `check_qml_load` 仍全绿。
+- **文案与排版**：开始菜单选择框占位与提示改成正则语义，空结果提示分两种；鸣谢页去掉
+  pypinyin；更新页 / README / ROADMAP / AGENTS 同步本版行为说明。
+
 ## 1.2.11-pre（Remielle / 1.3.0 预发布）— 2026-12-12
 
 > **预发布**：修掉托盘点击无响应与 Win10 小窗方角白底，更新通道拆成三档、自动更新

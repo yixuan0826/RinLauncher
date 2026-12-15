@@ -1,7 +1,5 @@
 """Win10 材质分支与 rin_ui.json 恢复（不依赖真实 DWM）。"""
 
-from __future__ import annotations
-
 import json
 from pathlib import Path
 

@@ -1,7 +1,5 @@
 """config.yaml 外部监听：moved 事件、防抖、忽略无关文件。"""
 
-from __future__ import annotations
-
 import threading
 import time
 

@@ -5,9 +5,9 @@
 打开选择器都重新解析几百个快捷方式。
 """
 
-from __future__ import annotations
-
+import codecs
 import json
+import locale
 import logging
 import os
 import re
@@ -37,7 +37,7 @@ def _load_disk_cache() -> list[dict[str, Any]] | None:
         return None
     try:
         data = json.loads(_cache_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except OSError, ValueError:
         return None
     if time.time() - float(data.get("stamp") or 0) > _DISK_CACHE_TTL:
         return None
@@ -103,12 +103,58 @@ def _is_wsa(target: str, arguments: str) -> bool:
 
 
 def _decode(raw: bytes) -> str:
-    for encoding in ("utf-8", "utf-16-le", "mbcs", "latin-1"):
+    """解码子进程输出。
+
+    顺序很关键：旧实现把 ``utf-16-le`` 排在 ``mbcs`` 之前，而 GBK / CP1252 的
+    中文输出只要字节数是偶数就会被「成功」解成 UTF-16 乱码（如 启动 → 鍟姩）。
+    只有真的带 NUL 字节（wsl.exe 的 UTF-16 输出）才按 UTF-16 解；其余先严格
+    UTF-8，再退回 Windows 系统 ANSI 代码页，最后才 latin-1 兜底。
+    """
+    if raw.startswith(codecs.BOM_UTF8):
+        return raw[3:].decode("utf-8", errors="replace")
+    if raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        return raw.decode("utf-16", errors="replace")
+    if b"\x00" in raw[:64] and len(raw) % 2 == 0:
+        try:
+            return raw.decode("utf-16-le")
+        except UnicodeDecodeError:
+            pass
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        pass
+    for encoding in ("mbcs", locale.getpreferredencoding(False)):
         try:
             return raw.decode(encoding)
-        except (UnicodeDecodeError, LookupError):
+        except UnicodeDecodeError, LookupError:
             continue
-    return raw.decode("utf-8", errors="replace")
+    return raw.decode("latin-1", errors="replace")
+
+
+def filter_apps(apps: list[dict[str, Any]],
+                pattern: str) -> tuple[list[dict[str, Any]], str]:
+    """开始菜单选择框的正则过滤：只看应用名称。
+
+    返回 ``(命中列表, 提示文案)``。空模式返回全部；非法正则（如单个 ``(``）
+    按字面量回退匹配，并给出提示而不是把整张列表清空。Python 的 ``re`` 原生
+    按 Unicode 处理 ``str``，``re.IGNORECASE`` 对非 ASCII 字母同样生效，
+    不会出现按字节匹配时的截断 / 乱码问题。
+    """
+    text = str(pattern or "").strip()
+    if not text:
+        return [app for app in (apps or []) if isinstance(app, dict)], ""
+    message = ""
+    try:
+        regex = re.compile(text, re.IGNORECASE)
+    except re.error:
+        regex = re.compile(re.escape(text), re.IGNORECASE)
+        message = "正则表达式无效，已按普通文本匹配"
+    hits = [
+        app for app in (apps or [])
+        if isinstance(app, dict)
+        and regex.search(str(app.get("name") or "")) is not None
+    ]
+    return hits, message
 
 
 def _run(command: list[str], timeout: float = 8.0) -> str:
@@ -157,7 +203,7 @@ def _read_package_repo(hive: int) -> dict[str, Path]:
                 except OSError:
                     continue
                 roots[f"{parts[0]}_{parts[-1]}".lower()] = Path(str(root))
-    except (OSError, ImportError):
+    except OSError, ImportError:
         logger.debug("Cannot read the AppModel package repository", exc_info=True)
     return roots
 
@@ -420,6 +466,9 @@ def _list_shortcuts() -> list[dict[str, Any]]:
 def _list_uwp() -> list[dict[str, Any]]:
     output = _run([
         "powershell.exe", "-NoProfile", "-Command",
+        # 强制 UTF-8 输出：系统代码页在国际版 Windows 上是 CP1252 之类，
+        # 直接管道输出会把中文应用名变成问号；UWP 名称多数来自商店清单。
+        "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); "
         "Get-StartApps | Select-Object Name,AppID | ConvertTo-Json -Compress",
     ])
     if not output.strip():

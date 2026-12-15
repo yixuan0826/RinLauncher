@@ -8,8 +8,6 @@ Windows 上用 ``kernel32`` 直接问系统；其它平台返回一个根分区�
 让开发环境下的界面仍然能跑通。
 """
 
-from __future__ import annotations
-
 import json
 import logging
 import shutil

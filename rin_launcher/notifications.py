@@ -5,8 +5,6 @@
 QObject / 文件系统。
 """
 
-from __future__ import annotations
-
 from typing import Any
 
 # 功能类别：用户按「这条通知是干什么的」来关，而不是按代码里的消息来源。

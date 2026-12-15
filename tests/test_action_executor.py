@@ -5,8 +5,6 @@
 monkeypatch 替换，不产生任何实际系统调用。
 """
 
-from __future__ import annotations
-
 import sys
 import types
 from pathlib import Path

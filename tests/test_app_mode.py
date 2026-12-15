@@ -1,7 +1,5 @@
 """appmodset.conf 与首次运行 / 窗口新设置的回归。"""
 
-from __future__ import annotations
-
 from rin_launcher import app_mode, drives
 
 
@@ -114,10 +112,12 @@ def test_restart_with_mode_persists_recovery(qapp, tmp_path, monkeypatch):
         def quit():
             calls.append("quit")
 
+    from rin_launcher import config_system
+
     monkeypatch.setattr(
-        manager_module, "restart_application",
+        config_system, "restart_application",
         lambda extra=(): calls.append(list(extra)) or True)
-    monkeypatch.setattr(manager_module, "QCoreApplication", _DummyApp)
+    monkeypatch.setattr(config_system, "QCoreApplication", _DummyApp)
     try:
         assert manager.restartWithMode("recovery") is True
         qapp.processEvents()

@@ -5,8 +5,6 @@
 否则窗口会用一个不存在的模式去算尺寸。
 """
 
-from __future__ import annotations
-
 from pathlib import Path
 
 import yaml

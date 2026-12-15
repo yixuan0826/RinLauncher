@@ -8,8 +8,6 @@
 这个动作会对用户桌面造成一次闪烁，界面侧必须先确认。
 """
 
-from __future__ import annotations
-
 import json
 import logging
 import os
@@ -125,7 +123,7 @@ def set_hidden(hidden: bool, *, data_dir: Path) -> dict[str, Any]:
     if backup.is_file():
         try:
             restore = json.loads(backup.read_text(encoding="utf-8")).get("value")
-        except (OSError, ValueError):
+        except OSError, ValueError:
             restore = None
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _SHELL_ICONS,

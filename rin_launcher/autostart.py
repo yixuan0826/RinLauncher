@@ -13,8 +13,6 @@ python.exe 或旧 exe。登录时任务计划只会报 0x80070002，界面却仍
 自启动」。这里同时校验任务动作和注册表值是否指向**当前**程序。
 """
 
-from __future__ import annotations
-
 import logging
 import os
 import subprocess
@@ -62,7 +60,7 @@ def _decode_output(data: bytes) -> str:
     for encoding in ("utf-8-sig", "mbcs", "latin-1"):
         try:
             return data.decode(encoding)
-        except (LookupError, UnicodeDecodeError):
+        except LookupError, UnicodeDecodeError:
             continue
     return data.decode("utf-8", errors="replace")
 

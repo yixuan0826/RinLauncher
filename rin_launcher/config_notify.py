@@ -4,8 +4,6 @@
 ``notification_registration``，和配置读写本身无关。
 """
 
-from __future__ import annotations
-
 import logging
 import sys
 from collections.abc import Callable

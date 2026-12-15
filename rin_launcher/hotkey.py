@@ -6,8 +6,6 @@ listener runs on its own thread, so activation is re-emitted as a Qt signal and
 Qt queues it back onto the GUI thread.
 """
 
-from __future__ import annotations
-
 import logging
 
 from PySide6.QtCore import QObject, Signal

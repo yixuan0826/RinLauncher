@@ -12,8 +12,6 @@
 退出码：0 = 全部通过；1 = 有文件报错；2 = 找不到 qmllint。
 """
 
-from __future__ import annotations
-
 import importlib.util
 import os
 import shutil

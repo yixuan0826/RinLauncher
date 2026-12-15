@@ -1,7 +1,5 @@
 """开始菜单扫描：快捷方式解析、UWP AUMID 与 WSL 发行版。"""
 
-from __future__ import annotations
-
 import sys
 from pathlib import Path
 
@@ -124,3 +122,47 @@ def test_wsl_distros_become_cmd_entries(monkeypatch):
     apps = start_menu._list_wsl()
     assert [app["arguments"] for app in apps] == ['-d "Ubuntu"', '-d "Debian"']
     assert all(app["target"] == "wsl.exe" for app in apps)
+
+def test_filter_apps_regex_matches_unicode_names_only():
+    apps = [
+        {"name": "微信 WeChat", "target": "C:/wechat.exe"},
+        {"name": "记事本", "target": "C:/notepad.exe"},
+        {"name": "ＱＱ音乐", "target": "C:/qq.exe"},
+    ]
+    # 正则按名称匹配，大小写不敏感；target 不参与匹配。
+    hits, message = start_menu.filter_apps(apps, "^微信")
+    assert [hit["name"] for hit in hits] == ["微信 WeChat"]
+    assert message == ""
+    hits, _ = start_menu.filter_apps(apps, "wechat$")
+    assert [hit["name"] for hit in hits] == ["微信 WeChat"]
+    hits, _ = start_menu.filter_apps(apps, "notepad")
+    assert hits == []
+    assert start_menu.filter_apps(apps, "")[0] == apps
+    assert start_menu.filter_apps(apps, "  ")[0] == apps
+
+
+def test_filter_apps_invalid_regex_falls_back_to_literal():
+    apps = [{"name": "应用 (测试)"}, {"name": "别的"}]
+    hits, message = start_menu.filter_apps(apps, "(")
+    assert [hit["name"] for hit in hits] == ["应用 (测试)"]
+    assert "正则" in message
+    # Unicode 字母 + 正则元字符：全角/中文名称不应被截断或抛异常。
+    hits, message = start_menu.filter_apps([{"name": "设置·高级"}], "设置.高级")
+    assert len(hits) == 1 and message == ""
+
+
+def test_decode_prefers_utf8_then_ansi_not_bogus_utf16():
+    # 系统 ANSI 代码页的输出（GBK / CP1252 等）不能被误判成 UTF-16：
+    # 旧实现把 utf-16-le 排在 mbcs 前面，偶数长度字节会被「成功」解成乱码。
+    samples = []
+    for text in ("启动台", "设置", "café", "Übung"):
+        try:
+            samples.append((text, text.encode("mbcs")))
+        except UnicodeEncodeError:
+            continue
+    assert samples, "no ANSI-encodable sample on this codepage"
+    for text, raw in samples:
+        assert start_menu._decode(raw) == text
+    assert start_menu._decode("启动".encode()) == "启动"
+    assert start_menu._decode("WSL".encode("utf-16-le")) == "WSL"
+    assert start_menu._decode(b"\xef\xbb\xbf" + "记事本".encode()) == "记事本"

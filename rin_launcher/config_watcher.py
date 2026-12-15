@@ -13,8 +13,6 @@
   安静 0.5 秒后触发一次回调，由调用方用队列信号切回 GUI 线程。
 """
 
-from __future__ import annotations
-
 import logging
 import threading
 from collections.abc import Callable

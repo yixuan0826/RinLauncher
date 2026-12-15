@@ -5,8 +5,6 @@
 返回值是路径或数据；是否弹提示、发哪个信号仍然由调用方决定。
 """
 
-from __future__ import annotations
-
 import logging
 import shutil
 import time
@@ -38,10 +36,32 @@ def files(backup_dir: Path, prefix: str) -> list[Path]:
     return [path for _stamp, path in entries]
 
 
-def rotate(backup_dir: Path, config_file: Path, keep: int = 10) -> None:
+#: 轮转备份的最小间隔（秒）。设置页逐项保存、拖色盘时每次写盘都新建一份
+#: ``config.yaml.bak.*``，会被实时防护逐个扫描（360 国际版上表现为偶发顿挫）。
+#: 5 分钟一份、保留 10 份足够覆盖「改坏了要回退」的场景。
+ROTATE_MIN_INTERVAL = 300.0
+
+
+def rotate(backup_dir: Path, config_file: Path, keep: int = 10,
+           min_interval: float | None = None) -> None:
     """写盘前留一份 ``config.yaml.bak.<时间戳>``，只保留最近 *keep* 份。"""
+    if min_interval is None:
+        min_interval = ROTATE_MIN_INTERVAL
+    now = time.time()
+    newest = 0.0
     try:
-        shutil.copy2(config_file, backup_dir / f"config.yaml.bak.{int(time.time())}")
+        for path in backup_dir.glob("config.yaml.bak.*"):
+            stamp = path.name.rsplit(".", 1)[-1]
+            if stamp.isdigit():
+                newest = max(newest, float(stamp))
+            else:
+                newest = max(newest, path.stat().st_mtime)
+    except OSError:
+        newest = 0.0
+    if min_interval > 0 and now - newest < min_interval:
+        return
+    try:
+        shutil.copy2(config_file, backup_dir / f"config.yaml.bak.{int(now)}")
     except OSError:
         logger.exception("Failed to rotate config backups in %s", backup_dir)
         return

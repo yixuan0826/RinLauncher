@@ -1,7 +1,5 @@
 """启动项失效提示：设置里开了自启动、系统里却指向旧路径时要提醒一次。"""
 
-from __future__ import annotations
-
 from types import SimpleNamespace
 
 from rin_launcher import autostart, main

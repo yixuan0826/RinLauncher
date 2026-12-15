@@ -1,7 +1,5 @@
 """数据目录解析：exe 同级 data/、不可写回退、旧数据一次性迁移。"""
 
-from __future__ import annotations
-
 import rin_launcher.config_manager as cm
 from rin_launcher import runtime
 

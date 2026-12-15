@@ -1,29 +1,31 @@
+# 下面的版本下限对齐 2026-12-12 本机开发环境的实测版本（.venv-nuitka 里逐包核对），
+# 上限保持原样：没验证过的版本不往上抬。
 # QML 组件库。不再内联 RinUI，直接用上游 wheel：0.5.0 的 ComboBox 走自绘弹层，
 # activated 由 qml/components/RinComboBox.qml 补发。
 # darkdetect 由 rinui 自己声明；本项目不直接 import，这里不再重复列。
 rinui==0.5.0
-PySide6>=6.6.0,<6.14
-PyYAML>=6.0.1
-pynput>=1.7.6
+PySide6>=6.12.1,<6.14
+PyYAML>=6.0.4
+pynput>=1.8.2
 # config.yaml 被外部程序改动后的热重载；只在 startWatching() 里延迟导入
-watchdog>=3.0.0,<8
-# 启动台搜索的拼音全拼 / 首字母匹配；缺了会自动退化为普通子串
-pypinyin>=0.51.0
-pywin32; sys_platform == "win32"
+watchdog>=7.1.1,<8
+pywin32>=312; sys_platform == "win32"
 # 小窗底部的系统控制：音量走 pycaw（system_audio.py），
 # Wi-Fi 与移动热点走 WinRT（system_network.py）；psutil 由 pycaw 自己声明。
-pycaw>=20240215; sys_platform == "win32"
-comtypes>=1.4.0; sys_platform == "win32"
-winrt-Windows.Devices.Radios>=4.1.0; sys_platform == "win32"
-winrt-Windows.Foundation>=4.1.0; sys_platform == "win32"
-winrt-Windows.Foundation.Collections>=4.1.0; sys_platform == "win32"
-winrt-Windows.Networking.Connectivity>=4.1.0; sys_platform == "win32"
-winrt-Windows.Networking.NetworkOperators>=4.1.0; sys_platform == "win32"
+pycaw>=20260927; sys_platform == "win32"
+comtypes>=1.5.0; sys_platform == "win32"
+# WinRT 包群的实测版本是 4!10.0.28000.2957（epoch 4）；requirement 里省掉 epoch，
+# 比较时 4!x 恒大于无 epoch 的 x，所以写下限 >=10.0.28000.2957 仍然收得进实测版本。
+winrt-Windows.Devices.Radios>=10.0.28000.2957; sys_platform == "win32"
+winrt-Windows.Foundation>=10.0.28000.2957; sys_platform == "win32"
+winrt-Windows.Foundation.Collections>=10.0.28000.2957; sys_platform == "win32"
+winrt-Windows.Networking.Connectivity>=10.0.28000.2957; sys_platform == "win32"
+winrt-Windows.Networking.NetworkOperators>=10.0.28000.2957; sys_platform == "win32"
 # WinRT 流对象：Connectivity 与 Toast 的投影都靠它，必须显式声明。
-winrt-Windows.Storage.Streams>=4.1.0; sys_platform == "win32"
+winrt-Windows.Storage.Streams>=10.0.28000.2957; sys_platform == "win32"
 # 系统强调色（UISettings / UIColorType.Accent）需要 UI + ViewManagement
-winrt-Windows.UI>=4.1.0; sys_platform == "win32"
-winrt-Windows.UI.ViewManagement>=4.1.0; sys_platform == "win32"
+winrt-Windows.UI>=10.0.28000.2957; sys_platform == "win32"
+winrt-Windows.UI.ViewManagement>=10.0.28000.2957; sys_platform == "win32"
 # Windows 原生 Toast
-winrt-Windows.Data.Xml.Dom>=4.1.0; sys_platform == "win32"
-winrt-Windows.UI.Notifications>=4.1.0; sys_platform == "win32"
+winrt-Windows.Data.Xml.Dom>=10.0.28000.2957; sys_platform == "win32"
+winrt-Windows.UI.Notifications>=10.0.28000.2957; sys_platform == "win32"

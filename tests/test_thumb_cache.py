@@ -1,7 +1,5 @@
 """开始菜单缩略图：缓存回填与「来源 → 目标」的抽取兜底。"""
 
-from __future__ import annotations
-
 import os
 import shutil
 from pathlib import Path

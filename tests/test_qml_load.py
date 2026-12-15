@@ -5,8 +5,6 @@
 更新页直接白屏。这里把同一份检查挂进 pytest，本地忘记跑脚本也跑不掉。
 """
 
-from __future__ import annotations
-
 import subprocess
 import sys
 from pathlib import Path

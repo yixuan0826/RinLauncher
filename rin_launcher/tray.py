@@ -18,8 +18,6 @@ Qt 没有 QML 托盘元素，所以托盘常驻 Python：一个 ``QSystemTrayIco
 ``diagnostics()`` 把这个状态记进启动日志，省得下次再从零猜。
 """
 
-from __future__ import annotations
-
 import ctypes
 import logging
 import sys

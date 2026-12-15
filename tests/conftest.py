@@ -4,8 +4,6 @@ ConfigManager 里会用到 QFileIconProvider —— 没有 QApplication 时它�
 直接崩（Python 捕不住），所以所有配置相关测试都挂这个 qapp。
 """
 
-from __future__ import annotations
-
 import os
 import sys
 from pathlib import Path

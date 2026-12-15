@@ -107,6 +107,12 @@ FluentWindow {
     }
 
     Component.onCompleted: {
+        // 切页过渡来自 RinUI 的 pushEnter 动画（animationSpeedMiddle 默认 667 ms）：
+        // 每次点左侧导航都要滑近 0.7 秒，叠加页面实例化的耗时就是「设置界面卡顿」。
+        // 压缩到与透明度过渡同档（约 200 ms），只在设置窗口生效。
+        if (Utils.animationSpeedMiddle > 200) {
+            Utils.animationSpeedMiddle = 200
+        }
         applyAccentColor()
         applyThemeSetting()
         SettingsStore.bootstrap()

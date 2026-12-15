@@ -1,7 +1,5 @@
 """更新器与备份：版本解析、安装脚本、Release 列表与自动备份策略。"""
 
-from __future__ import annotations
-
 import ast
 import codecs
 import json

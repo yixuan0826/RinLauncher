@@ -8,8 +8,6 @@
 调用方照常轮询即可。
 """
 
-from __future__ import annotations
-
 import logging
 import subprocess
 import sys
@@ -32,9 +30,9 @@ _SSID_REFRESH_SECONDS = 15.0
 _RADIO_RESCAN_SECONDS = 30.0
 
 # 状态就绪：(wifi 可用, wifi 开启, 当前 SSID, 热点可用, 热点开启)
-StateCallback = Callable[[bool, bool, str, bool, bool], None]
+type StateCallback = Callable[[bool, bool, str, bool, bool], None]
 # 需要提示用户的消息：(文案, 级别)
-NotifyCallback = Callable[[str, str], None]
+type NotifyCallback = Callable[[str, str], None]
 
 # ── WinRT 延迟导入 ────────────────────────────────────────────────
 # winrt 的导入链会顺带拖进 asyncio 等模块，所以放到工作线程里再加载。

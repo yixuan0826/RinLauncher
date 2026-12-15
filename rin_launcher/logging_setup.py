@@ -14,8 +14,6 @@
   反馈问题时一眼能看出「这次跑到底报没报错」。
 """
 
-from __future__ import annotations
-
 import collections
 import logging
 import sys

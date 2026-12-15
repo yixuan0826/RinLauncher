@@ -1,7 +1,5 @@
 """配置持久化：坏 YAML 恢复、schema 兜底、写失败不改内存、appmodset 容错。"""
 
-from __future__ import annotations
-
 from pathlib import Path
 
 import yaml
@@ -26,11 +24,15 @@ def test_empty_launcher_stays_empty(qapp, tmp_path: Path):
     assert second.config["launcher"]["slots"] == []
 
 
-def test_broken_yaml_is_preserved_and_recovered(qapp, tmp_path: Path):
+def test_broken_yaml_is_preserved_and_recovered(qapp, tmp_path: Path, monkeypatch):
+    from rin_launcher import backups
+
+    monkeypatch.setattr(backups, "ROTATE_MIN_INTERVAL", 0)
     first = ConfigManager(config_dir=tmp_path)
     first.config["launcher"]["slots"] = [_slot("保留我")]
     assert first.save(changed="all")
-    # 再存一次：轮转备份里才会包含这一格（最近一份可用配置）。
+    # 内容没变时 save 不再写盘也不轮转；改一项再存，轮转备份里才会包含这一格。
+    first.config["settings"]["theme"] = "dark"
     assert first.save(changed="all")
     # 写一份坏 YAML 模拟断电截断。
     (tmp_path / "config.yaml").write_text("launcher: [broken\n", encoding="utf-8")

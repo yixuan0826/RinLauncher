@@ -4,8 +4,6 @@
 仍然允许添加。规则尽量保守，误报的代价只是多一次确认。
 """
 
-from __future__ import annotations
-
 import os
 import re
 from pathlib import Path

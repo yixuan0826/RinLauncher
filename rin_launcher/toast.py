@@ -1,7 +1,5 @@
 """Windows 原生 Toast。调用失败（未注册 AUMID、缺少 winrt 组件）时静默返回 False。"""
 
-from __future__ import annotations
-
 import logging
 import sys
 from xml.sax.saxutils import escape

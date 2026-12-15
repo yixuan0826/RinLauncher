@@ -5,8 +5,6 @@
 不会抛异常也不会让 QML 加载失败。
 """
 
-from __future__ import annotations
-
 import logging
 import sys
 from typing import Any

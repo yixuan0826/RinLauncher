@@ -12,7 +12,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # 只接受严格的 v主版本.次版本.修订号 与可选的预发布后缀；玩笑 tag
       # （v1.1.114514 / v.1.1.2）必须在构建前就被拦住。
@@ -26,15 +26,15 @@ jobs:
           }
           Write-Host "Release tag OK: $tag"
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.15"
           cache: pip
 
       - name: Install dependencies
         run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt -r requirements-build.txt pytest ruff
+          python -m pip install --upgrade pip --disable-pip-version-check
+          pip install --disable-pip-version-check -r requirements.txt -r requirements-build.txt pytest ruff
 
       - name: Install UPX
         run: choco install upx -y --no-progress
@@ -183,7 +183,7 @@ jobs:
         run: |
           $mb = [math]::Round((Get-Item RinLauncher.zip).Length / 1MB, 2)
           Write-Host "RinLauncher.zip: $mb MB"
-          # 1.2.9 起随包打进 MiSans 三个字重（约 19.7 MB），门禁提到 100 MiB。
+          # 1.2.10 起随包内置 MiSans 两个字重（共约 12.6 MB），门禁保持 100 MiB。
           if ($mb -gt 100) { throw "RinLauncher.zip exceeds the 100 MB gate" }
 
       - name: Extract release notes
@@ -202,7 +202,7 @@ jobs:
           $body | Set-Content release-notes.md -Encoding utf8
 
       - name: Publish release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: RinLauncher.zip
           body_path: release-notes.md

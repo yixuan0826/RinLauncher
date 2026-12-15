@@ -14,18 +14,19 @@ concurrency:
 jobs:
   test:
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.15"
           cache: pip
 
       - name: Install dependencies
         run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt pytest ruff
+          python -m pip install --upgrade pip --disable-pip-version-check
+          pip install --disable-pip-version-check -r requirements.txt pytest ruff
 
       # --no-cache：isort 的「第一方 / 第三方」判定看仓库根目录有无同名包。
       # 删掉内联 RinUI/ 后 import RinUI 变成第三方，旧的 .ruff_cache 会把

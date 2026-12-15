@@ -10,8 +10,6 @@
 解析脚本里的非 ASCII 文本。
 """
 
-from __future__ import annotations
-
 import codecs
 import os
 import subprocess

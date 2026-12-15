@@ -5,8 +5,6 @@
 层面，不启 Qt、不开窗口。真正的渲染与布局由抓图脚本确认。
 """
 
-from __future__ import annotations
-
 import re
 from pathlib import Path
 

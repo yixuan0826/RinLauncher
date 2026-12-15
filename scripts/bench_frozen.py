@@ -10,8 +10,6 @@ off), uses a throwaway config directory, then restores the file.  It does not
 touch the user's ``%APPDATA%\\RinLauncher`` data.
 """
 
-from __future__ import annotations
-
 import argparse
 import ctypes
 import json

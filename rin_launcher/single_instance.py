@@ -7,8 +7,6 @@
   不会再起第二份托盘 / 热键 / 配置监听。
 """
 
-from __future__ import annotations
-
 import logging
 import os
 import time

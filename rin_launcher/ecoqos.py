@@ -13,8 +13,6 @@ Windows 10 上 ``SetThreadInformation(ThreadPowerThrottling)`` 可能返回
 非 Windows 平台所有函数都是安全的空操作。
 """
 
-from __future__ import annotations
-
 import ctypes
 import logging
 import sys
@@ -61,7 +59,7 @@ def _load_api() -> tuple | None:
         kernel32.SetProcessInformation.argtypes = [
             wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
         kernel32.SetProcessInformation.restype = wintypes.BOOL
-    except (AttributeError, OSError):
+    except AttributeError, OSError:
         logger.debug("EcoQoS APIs are unavailable", exc_info=True)
         return None
     _api = (kernel32,)
@@ -96,7 +94,7 @@ def _set_thread(state: bool | None) -> bool:
         ok = bool(kernel32.SetThreadInformation(
             kernel32.GetCurrentThread(), _THREAD_POWER_THROTTLING,
             ctypes.byref(payload), ctypes.sizeof(payload)))
-    except (AttributeError, OSError):
+    except AttributeError, OSError:
         logger.debug("SetThreadInformation failed", exc_info=True)
         return False
     if not ok and _thread_supported is not False:
@@ -142,7 +140,7 @@ def _set_process(state: bool | None) -> bool:
         ok = bool(kernel32.SetProcessInformation(
             kernel32.GetCurrentProcess(), _PROCESS_POWER_THROTTLING,
             ctypes.byref(payload), ctypes.sizeof(payload)))
-    except (AttributeError, OSError):
+    except AttributeError, OSError:
         logger.debug("SetProcessInformation failed", exc_info=True)
         return False
     if not ok and _process_supported is not False:

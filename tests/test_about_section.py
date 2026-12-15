@@ -11,8 +11,6 @@
 * 两页引用的字段名必须和 Python 侧契约一致 —— 改名在 QML 里是静默变空。
 """
 
-from __future__ import annotations
-
 import re
 from pathlib import Path
 

@@ -1,7 +1,5 @@
 """系统强调色：注册表 DWORD 的两种字节序解码。"""
 
-from __future__ import annotations
-
 import pytest
 
 from rin_launcher.system_theme import decode_accent_color

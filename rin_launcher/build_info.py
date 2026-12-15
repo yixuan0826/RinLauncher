@@ -12,8 +12,6 @@ QML 侧按 key 直取 ``getRuntimeInfo().buildInfo``，字段名是契约，见
 的 ``Caption`` 才是对的，注册表只在 Caption 取不到时兜底。
 """
 
-from __future__ import annotations
-
 import codecs
 import functools
 import json
@@ -85,7 +83,7 @@ def read_manifest_build(app_dir: Path | None = None) -> dict[str, str]:
         payload: Any = json.loads(_read_json_text(path))
     except FileNotFoundError:
         return {}
-    except (OSError, ValueError):
+    except OSError, ValueError:
         logger.warning("Cannot parse %s; build info falls back", path, exc_info=True)
         return {}
     build = payload.get("build") if isinstance(payload, dict) else None
@@ -147,7 +145,7 @@ def _git(*args: str) -> str:
             timeout=5,
             creationflags=_CREATE_NO_WINDOW,
         )
-    except (OSError, subprocess.SubprocessError):
+    except OSError, subprocess.SubprocessError:
         logger.debug("git %s failed", args, exc_info=True)
         return ""
     if completed.returncode != 0:
@@ -245,7 +243,7 @@ def _localized_edition(tail: str, edition: str) -> str:
 def _build_number(build: str) -> int:
     try:
         return int(str(build).strip())
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return 0
 
 
@@ -278,7 +276,7 @@ def _caption() -> str:
             timeout=15,
             creationflags=_CREATE_NO_WINDOW,
         )
-    except (OSError, subprocess.SubprocessError):
+    except OSError, subprocess.SubprocessError:
         logger.debug("WMI caption query failed", exc_info=True)
         return ""
     if completed.returncode != 0:
@@ -322,5 +320,5 @@ def _is_insider() -> bool:
         return False
     try:
         return int(flighting) == 1 and int(retail) == 0
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return False

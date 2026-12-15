@@ -15,8 +15,6 @@ UI 端做增量补丁）。步骤结构与执行端一致：
      "action": "click" | "press" | "release", "duration": 执行前等待（秒）}
 """
 
-from __future__ import annotations
-
 import logging
 import threading
 import time
@@ -54,7 +52,7 @@ def _key_identity(key: Any) -> tuple[str, int]:
         vk = getattr(getattr(key, "value", None), "vk", None)
     try:
         code = int(vk or 0)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         code = 0
     if name:
         display = _NAME_MAP.get(name, name)

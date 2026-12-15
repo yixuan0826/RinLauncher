@@ -8,8 +8,6 @@
 保留原文件的权限；``os.replace`` 在 Windows 上覆盖已存在文件是原子的。
 """
 
-from __future__ import annotations
-
 import logging
 import os
 import tempfile

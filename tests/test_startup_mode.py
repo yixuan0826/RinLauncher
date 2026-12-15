@@ -1,7 +1,5 @@
 """三态启动方式：注册表 / 任务计划的互斥切换与提权分流。"""
 
-from __future__ import annotations
-
 import rin_launcher.autostart as autostart
 import rin_launcher.config_manager as cm
 from rin_launcher.startup_command import commands_match

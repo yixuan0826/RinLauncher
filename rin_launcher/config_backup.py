@@ -4,8 +4,6 @@
 配置目录与 ``backups`` 模块，和 QML 门面无关。
 """
 
-from __future__ import annotations
-
 import logging
 from pathlib import Path
 from typing import Any
@@ -78,7 +76,7 @@ class BackupMixin:
         try:
             with open(target, encoding="utf-8") as handle:
                 data = yaml.safe_load(handle) or {}
-        except (OSError, yaml.YAMLError):
+        except OSError, yaml.YAMLError:
             logger.exception("备份无法解析: %s", target)
             self.showToast.emit("这份备份读不出来，原配置没有改动", "error")
             return False
@@ -88,7 +86,7 @@ class BackupMixin:
         # 先把当前配置存一份手动备份：恢复错了还能退回来。
         self._create_backup(manual=True, silent=True)
         candidate = self._normalize(dict(data))
-        if not self.save(candidate, changed="all"):
+        if not self.save(candidate, changed="all", force=True):
             self.showToast.emit("恢复失败，原配置未改动", "error")
             return False
         self.applyRuntimeSettings()

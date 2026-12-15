@@ -2,13 +2,30 @@
 
 > 复盘于 2026-10-16（v1.0.0 之后）。按「先基建、后功能、再发布级」推进；
 > 已完成的条目直接从清单移除，逐版本历史见 `CHANGELOG.md` 与 git log。
-> 当前开发线：**1.2.11-pre（Remielle / 1.3.0 预发布）**。1.3.0 仍是目标，
-> 但 1.2.8 之后 1.2.9 / 1.2.10 / 1.2.11 又各补了一轮功能与修复，稳定版收口顺延。
+> 当前开发线：**1.2.12-pre（Remielle / 1.3.0 预发布）**。1.3.0 仍是目标，
+> 但 1.2.8 之后 1.2.9 / 1.2.10 / 1.2.11 / 1.2.12 又各补了一轮功能与修复，稳定版收口顺延。
 > 发布形态与 1.3.0 的退出标准见本文末「发布级」。
 
 ## 已完成
 
 只留对后续开发还有约束力的结论，逐版本明细见 `CHANGELOG.md`。
+
+**1.2.12-pre（2026-12-15）**
+
+- [x] `repair.zip` 生成链路自愈：安装脚本覆盖写 + 3 次重试 + 长度校验；autoclean 不再删
+      `repair-next.zip`；启动时从 updates 里的本次发布包补生成；`repair-failed` 明确提示
+- [x] 卡顿治理：`getRuntimeInfo()` 进程内缓存 + WMI caption 后台预热（关于页 250+ → 13 ms）；
+      设置窗口切页过渡 667 → 200 ms；启动任务错开、系统控制轮询 2 → 3 s；
+      `config.yaml` 与 `rin_ui.json` 内容未变不写盘、备份轮转限频 5 分钟（缓解 360 国际版偶发顿挫）
+- [x] 搜索重做：删除启动台编辑页搜索框、`search.py`、`SlotSearchResults`、`searchSlots`；
+      开始菜单选取只按名称做 Unicode 正则过滤（非法正则按字面量回退并提示）；
+      修掉 `_decode` 把系统 ANSI 字节误当 UTF-16 的乱码问题
+- [x] 移除 `pypinyin` 及配套（requirements / pyproject / 打包参数 / 鸣谢 / 文档）
+- [x] Python 3.15：移除全部 `from __future__ import annotations`（93 文件）、PEP 758 except（44 处）、
+      PEP 695 type 别名；依赖下限两处同步
+- [x] 拆解三大模块：`config_manager`（→ config_launcher / config_system）、
+      `updater`（→ updater_scripts / updater_repair）、`main`（→ main_support）
+- [x] CI：checkout / setup-python / action-gh-release 升到 Node.js 24 主版本（v7 / v7 / v3）
 
 **1.2.11-pre（2026-12-12）**
 
@@ -88,8 +105,6 @@
 
 ### 功能（1.4 之后再谈）
 
-- [ ] 小窗内搜索面板：小窗带 `WindowDoesNotAcceptFocus`，键盘输入收不到；
-      需要另开一个可聚焦的搜索浮层（原定 1.2.0，两轮都没排上，1.4 之后再谈）
 - [ ] 槽位拖拽排序 / 文件夹分组（现在只能上下移动）
 
 > 1.3.0 之前不动功能项：时间有限，先保稳定性与发布收口。

@@ -6,15 +6,11 @@ Run with ``python -m rin_launcher.main`` (or ``python rin_launcher/main.py``).
 # 这个文件刻意「先做运行期准备（sys.path、流兜底）再导入」，整份文件豁免 E402。
 # ruff: noqa: E402
 
-from __future__ import annotations
-
 import json
 import logging
 import shutil
 import sys
-import tempfile
 import time
-import traceback
 from pathlib import Path
 
 # 入口必须先确定仓库根/资源根，再导入 rin_launcher 包：直接跑
@@ -61,7 +57,7 @@ ICON_FILE = PROJECT_ROOT / "assets" / "icon.ico"
 
 # RinUI 导入期就要把 HiDPI 配好，必须早于任何 QApplication 的创建。
 import RinUI  # noqa: F401
-from PySide6.QtCore import QObject, QStandardPaths, QTimer, Signal
+from PySide6.QtCore import QObject, QStandardPaths, QTimer
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QApplication
 from RinUI import RinUIWindow
@@ -73,6 +69,14 @@ from rin_launcher.action_executor import ActionExecutor
 from rin_launcher.config_manager import ConfigManager
 from rin_launcher.hotkey import GlobalHotkey
 from rin_launcher.key_recorder import KeyRecorder
+from rin_launcher.main_support import (
+    TrayMenuBridge,
+    _install_bundled_font,
+    _install_crash_handler,
+    _install_qml_logging,
+    _log_runtime_info,
+    _setup_logging,
+)
 from rin_launcher.single_instance import (
     SingleInstanceServer,
     acquire_single_instance,
@@ -84,148 +88,16 @@ from rin_launcher.updater import UpdateManager
 
 logger = logging.getLogger(__name__)
 
+import rin_launcher.main_support as _main_support  # noqa: E402
+
+_main_support._ADOPTED_EXECUTABLE = _ADOPTED_EXECUTABLE
+
 # 三个窗口统一用云母；Win10 或调用失败时由 apply_backdrop 回退到不透明。
 BACKDROP_EFFECT = BackdropEffect.Mica
 
 # 恢复类的启动参数。命中任意一个就进入「独立恢复进程」：不建小窗、不装托盘与
 # 全局热键、不跑系统轮询、不抢单实例锁，只留一个恢复窗口。
 RECOVERY_FLAGS = ("--recovery", "--safe-mode", "--diagnostic")
-
-
-def _install_crash_handler() -> None:
-    """windowed 包里没有 stderr：未捕获异常落一份文本，方便用户回传。"""
-
-    def hook(exc_type, exc_value, exc_tb) -> None:
-        try:
-            Path(tempfile.gettempdir(), "RinLauncher-crash.log").write_text(
-                "".join(traceback.format_exception(exc_type, exc_value, exc_tb)),
-                encoding="utf-8")
-        except OSError:
-            pass
-        sys.__excepthook__(exc_type, exc_value, exc_tb)
-
-    sys.excepthook = hook
-
-
-def _install_qml_logging() -> None:
-    """把 QML 的警告/错误接进日志：windowed 包里 stderr 是空的。"""
-    from PySide6.QtCore import QtMsgType, qInstallMessageHandler
-
-    def handler(mode, context, message):
-        where = f"{context.file}:{context.line}" if context.file else "?"
-        text = f"{where}: {message}"
-        if mode in (QtMsgType.QtWarningMsg, QtMsgType.QtCriticalMsg,
-                    QtMsgType.QtFatalMsg):
-            logger.warning("%s", text)
-        else:
-            logger.debug("%s", text)
-
-    qInstallMessageHandler(handler)
-
-
-def _setup_logging(config_manager: ConfigManager) -> None:
-    level_name = str(config_manager.config["settings"].get("logLevel", "INFO")).upper()
-    # 诊断模式 / appmodset 的 debug：临时把级别拉到 DEBUG。
-    if "--diagnostic" in sys.argv[1:] or config_manager.app_mode.debug:
-        level_name = "DEBUG"
-    log_file = logging_setup.setup(
-        config_manager.config_dir, level_name, console=sys.stdout is not None)
-    logger.info("Log file: %s", log_file)
-
-
-def _log_runtime_info() -> None:
-    """把启动路径写进日志：排查「自启动 / 重启指向旧 python.exe」时先看这里。"""
-    info = runtime.describe()
-    logger.info(
-        "Runtime: frozen=%s exe=%s raw=%s image=%s argv0=%s app_dir=%s "
-        "bundle=%s launch=%s meipass=%s",
-        info["frozen"], info["executable"], info["rawExecutable"],
-        info["processImage"] or "-", info["argv0"], info["appDir"],
-        info["bundleRoot"], info["launchTarget"], info["meipass"] or "-")
-    if _ADOPTED_EXECUTABLE is not None:
-        previous, canonical = _ADOPTED_EXECUTABLE
-        image = Path(info["processImage"]) if info["processImage"] else None
-        if image is not None and image.name.lower() != "rinlauncher.exe":
-            # 真正的改名副本 / 旧快捷方式：进程映像不是 RinLauncher.exe。
-            logger.warning(
-                "当前进程由 %s 启动，不是 RinLauncher.exe；已把程序路径归一到 %s",
-                info["processImage"], canonical)
-        else:
-            # Nuitka standalone 的默认行为：sys.executable 是 <安装目录>\python.exe。
-            logger.info(
-                "Nuitka 的 sys.executable 指向 %s，已归一到 %s",
-                previous, canonical)
-    target = Path(info["launchTarget"])
-    if info["frozen"] == "True" and not target.is_file():
-        logger.error(
-            "找不到 RinLauncher.exe，自启动 / 重启 / 更新都会失败："
-            "launch=%s app_dir=%s", target, info["appDir"])
-
-
-BUNDLED_FONT_FILES = (
-    "MiSans-Medium.otf",
-    "MiSans-Bold.otf",
-)
-
-
-def _install_bundled_font() -> None:
-    """把随包的 MiSans 三个字重注册成界面字体。
-
-    RinUI 的 ``utils.qml`` 把字体族硬编码成 ``Microsoft YaHei``，只设
-    ``QApplication`` 默认字体不会生效 —— 还得给这些族名挂替换表。
-    缺文件时跳过该字重，全缺就沿用系统字体，不报错。
-    """
-    from PySide6.QtGui import QFont, QFontDatabase
-
-    font_dir = runtime.bundle_root() / "assets" / "fonts"
-    families: list[str] = []
-    loaded = 0
-    missing: list[str] = []
-    for name in BUNDLED_FONT_FILES:
-        path = font_dir / name
-        if not path.is_file():
-            missing.append(name)
-            continue
-        font_id = QFontDatabase.addApplicationFont(str(path))
-        registered = QFontDatabase.applicationFontFamilies(font_id) if font_id >= 0 else []
-        if not registered:
-            missing.append(name)
-            continue
-        loaded += 1
-        for family in registered:
-            if family not in families:
-                families.append(family)
-    if not families:
-        logger.warning("内置字体全部加载失败，沿用系统字体：%s", font_dir)
-        return
-    if missing:
-        logger.warning("内置字体缺字重，只用了已加载的：%s", ", ".join(missing))
-    family = families[0]
-    # RinUI 与项目内 QML 里出现过的字体族名都映射过去。
-    for alias in ("Microsoft YaHei", "Segoe UI", "Segoe UI Variable"):
-        QFont.insertSubstitution(alias, family)
-    app_font = QApplication.font()
-    app_font.setFamily(family)
-    # MiSans 的 OS/2 usWeightClass 用非标准刻度：Normal 305、Regular 330、
-    # Medium 380、Demibold 450、Bold 630。只打包 Medium 与 Bold 两个文件：
-    # RinUI 的 Text 对正文请求 Font.Normal(400)、对标题请求 Font.DemiBold(600)，
-    # 这两个请求分别落到 380 与 630，正好就是正文与强调两档，不再有 330/450
-    # 混用导致同一页出现两套粗细的问题。
-    app_font.setWeight(QFont.Weight(380))
-    QApplication.setFont(app_font)
-    logger.info("内置字体已加载：%s（%d 个字重文件，正文 weight=380）", family, loaded)
-
-
-class TrayMenuBridge(QObject):
-    """把 Python 侧的托盘右键事件送进 QML 引擎。
-
-    以前用 ``QMetaObject.invokeMethod`` 直接调 QML 里定义的 JS 函数，但 QML
-    松类型参数的签名是 ``QVariant``，``Q_ARG(int, …)`` 匹配不上，调用会**静默
-    失败**（返回值没检查，所以连日志都没有），表现就是「右键点托盘什么都不发生」。
-    信号没有类型匹配问题：QML 侧一个 ``Connections`` 就能接住。
-    """
-
-    showMenu = Signal(int, int)
 
 
 class Launcher:
@@ -295,7 +167,7 @@ class Launcher:
             try:
                 with open(path, encoding="utf-8") as handle:
                     json.load(handle)
-            except (OSError, ValueError):
+            except OSError, ValueError:
                 logger.warning("rin_ui.json 无法解析，保留坏文件并尝试恢复")
                 stamp = time.strftime("%Y%m%d-%H%M%S")
                 try:
@@ -309,7 +181,7 @@ class Launcher:
                             json.load(handle)
                         shutil.copyfile(backup, path)
                         restored = True
-                    except (OSError, ValueError):
+                    except OSError, ValueError:
                         logger.debug("rin_ui.json.bak 也不可用", exc_info=True)
                 if not restored:
                     try:
@@ -338,13 +210,26 @@ class Launcher:
         """
         path = self._rinui_config_path()
 
+        last_saved: list[str | None] = [None]
+
         def save_config() -> None:
             try:
                 text = json.dumps(RinConfig.config, ensure_ascii=False, indent=4)
-            except (TypeError, ValueError):
+            except TypeError, ValueError:
                 logger.debug("RinUI config is not serializable", exc_info=True)
                 return
-            atomic.atomic_write_text(path, text)
+            # RinUI 在每次窗口激活时都会 save_config()。内容没变就别写：每次
+            # 激活都新建临时文件 + os.replace 会被实时防护扫描（360 上偶发卡顿）。
+            if text == last_saved[0]:
+                return
+            try:
+                if path.is_file() and path.read_bytes() == text.encode("utf-8"):
+                    last_saved[0] = text
+                    return
+            except OSError:
+                pass
+            if atomic.atomic_write_text(path, text):
+                last_saved[0] = text
 
         RinConfig.save_config = save_config
 
@@ -399,7 +284,7 @@ class Launcher:
             for signal in (previous.availableGeometryChanged, previous.geometryChanged):
                 try:
                     signal.disconnect(self.sync_primary_screen)
-                except (RuntimeError, TypeError):
+                except RuntimeError, TypeError:
                     pass
         for signal in (screen.availableGeometryChanged, screen.geometryChanged):
             signal.connect(self.sync_primary_screen)
@@ -532,7 +417,7 @@ class Launcher:
         root.heightChanged.connect(self._update_compact_region)
         try:
             root.screenChanged.connect(self._update_compact_region)
-        except (AttributeError, TypeError):
+        except AttributeError, TypeError:
             logger.debug("screenChanged is unavailable", exc_info=True)
         # 形态 / 圆角变化不一定改窗口尺寸，QML 侧专门发了 regionRadiusChanged；
         # 界面还没提供这个信号时静默跳过。
@@ -540,7 +425,7 @@ class Launcher:
         if region_signal is not None:
             try:
                 region_signal.connect(self._update_compact_region)
-            except (AttributeError, TypeError):
+            except AttributeError, TypeError:
                 logger.debug("regionRadiusChanged is not connectable", exc_info=True)
         # 先把主屏几何灌进去，再让 QML 自己贴边（height 绑定会触发重算）。
         self._wire_screen()
@@ -556,7 +441,7 @@ class Launcher:
         root = self.compact.root_window
         try:
             radius = int(root.property("surfaceRadius") or 8)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             radius = 8
         # 同一块屏上改缩放时只有 devicePixelRatioChanged 会响，漏接就会按旧
         # DPR 算出偏小的圆角。换屏后要换连接。
@@ -593,7 +478,7 @@ class Launcher:
         """把当前屏幕的 DPI 变化接到 region 重算上（只连一次，换屏时换连接）。"""
         try:
             screen = root.screen() if hasattr(root, "screen") else None
-        except (AttributeError, TypeError):
+        except AttributeError, TypeError:
             screen = None
         if screen is self._dpi_screen:
             return
@@ -602,13 +487,13 @@ class Launcher:
         if previous is not None:
             try:
                 previous.devicePixelRatioChanged.disconnect(self._update_compact_region)
-            except (RuntimeError, TypeError):
+            except RuntimeError, TypeError:
                 logger.debug("Cannot detach DPI handler", exc_info=True)
         if screen is None:
             return
         try:
             screen.devicePixelRatioChanged.connect(self._update_compact_region)
-        except (AttributeError, TypeError):
+        except AttributeError, TypeError:
             logger.debug("devicePixelRatioChanged is unavailable", exc_info=True)
 
     def _wire_compact_menu(self, root: QObject) -> None:
@@ -638,7 +523,7 @@ class Launcher:
         try:
             height = int(menu.property("height") or 0)
             visible = bool(menu.property("visible"))
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             return
         # 收起时 height 会回到 8；此时留着上一份 region，避免下次 show()
         # 前把菜单裁成一条。真正显示前一定还会再调一次。
@@ -646,7 +531,7 @@ class Launcher:
             return
         try:
             radius = int(menu.property("surfaceRadius") or 8)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             radius = 8
         if not effects.apply_round_window_region(menu, radius):
             logger.debug("Failed to apply compact menu region")
@@ -1003,6 +888,21 @@ class Launcher:
                 and not self._visible(self.recovery) and not self._visible(self.oobe)):
             self.quit()
 
+    @staticmethod
+    def _prefetch_os_caption() -> None:
+        """后台预热「关于」页要用的 Windows 版本名（进程内只查一次）。"""
+        import threading
+
+        from rin_launcher import build_info
+
+        def work() -> None:
+            try:
+                build_info.windows_version_string()
+            except Exception:
+                logger.debug("OS caption prefetch failed", exc_info=True)
+
+        threading.Thread(target=work, name="rin-os-caption", daemon=True).start()
+
     def _auto_check_updates(self) -> None:
         if self.config_manager.config["settings"].get("autoCheckUpdates", True):
             self.update_manager.checkSilently()
@@ -1076,17 +976,21 @@ class Launcher:
         #   * schtasks 子进程查任务计划状态；
         #   * 静默更新检查（本来就在 5 秒后）。
         if not self.recovery_only:
-            QTimer.singleShot(1200, self.config_manager.startWatching)
-            QTimer.singleShot(4000, self.config_manager._start_startup_prefetch)
-            QTimer.singleShot(5000, self._auto_check_updates)
+            # 1.2.12：整体往后挪一点，避开启动瞬间与实时防护的扫描高峰。
+            QTimer.singleShot(2500, self.config_manager.startWatching)
+            QTimer.singleShot(6000, self.config_manager._start_startup_prefetch)
+            QTimer.singleShot(8000, self._auto_check_updates)
+            # 关于页的系统版本（WMI caption）走一次 PowerShell 子进程：放到
+            # 后台线程预热，别在用户第一次切到「关于」时同步等它，更别每次都跑。
+            QTimer.singleShot(9000, self._prefetch_os_caption)
             # 编辑 / 设置窗口现在共享 QML 引擎，但首次创建仍要走一遍实例化
             # （本机 offscreen 实测：编辑 840 ms、设置 310 ms）。首帧之后错开
             # 建好再 hide()，用户点「设置」时就只剩 show()。
             # 时间点分开是刻意的：两者放在同一个事件循环轮次里会各卡一次主线程；
             # 挪到 10 s 之后，避开启动阶段那串本来就排着的一次性任务。
-            QTimer.singleShot(10000, self.prewarm_editor_window)
-            QTimer.singleShot(14000, self.prewarm_settings_window)
-            QTimer.singleShot(12000, self._check_startup_mismatch)
+            QTimer.singleShot(14000, self.prewarm_editor_window)
+            QTimer.singleShot(18000, self.prewarm_settings_window)
+            QTimer.singleShot(16000, self._check_startup_mismatch)
 
         try:
             return self.app.exec()

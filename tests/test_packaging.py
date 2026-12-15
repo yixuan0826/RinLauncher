@@ -1,7 +1,5 @@
 """发布 zip 的结构与运行时文件排除。"""
 
-from __future__ import annotations
-
 import zipfile
 
 from scripts.build_zip import build
