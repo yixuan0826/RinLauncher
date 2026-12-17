@@ -124,14 +124,14 @@ def test_restart_with_mode_persists_recovery(qapp, tmp_path, monkeypatch):
         values, _, _ = app_mode.load(tmp_path)
         assert values["recovery"] is True
         assert values["failsafe"] is False
-        assert calls == [["--recovery"], "quit"]
+        assert calls == [["--recovery", "--manual-restart"], "quit"]
 
         assert manager.restartWithMode("normal") is True
         qapp.processEvents()
         values, _, _ = app_mode.load(tmp_path)
         assert values["recovery"] is False
         assert values["failsafe"] is False
-        assert calls[-2:] == [[], "quit"]
+        assert calls[-2:] == [["--manual-restart"], "quit"]
     finally:
         manager.stopWatching()
 

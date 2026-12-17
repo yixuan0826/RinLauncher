@@ -60,7 +60,7 @@ Item {
                     height: row.tileSize
                     scaleFactor: row.scaleFactor
                     slot: modelData
-                    onActivated: row.activated(slot)
+                    onActivated: function (slot) { row.activated(slot) }
                     onContextMenuRequested: function (slot, x, y) {
                         row.contextMenuRequested(slot, x, y)
                     }

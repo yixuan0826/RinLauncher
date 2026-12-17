@@ -339,7 +339,7 @@ Window {
                 slots: compact.panelSlots
                 sizeMode: compact.tileSizeMode
                 scaleFactor: compact.uiScale
-                onActivated: compact.runSlot(slot)
+                onActivated: function (slot) { compact.runSlot(slot) }
                 onContextMenuRequested: function (slot, x, y) {
                     if (compactMenu.visible) {
                         compactMenu.closeMenu()
@@ -357,7 +357,7 @@ Window {
                 slots: compact.storageSlots
                 usbDevices: compact.usbDevices
                 onStorageActivated: compact.openStorage()
-                onSlotActivated: compact.runSlot(slot)
+                onSlotActivated: function (slot) { compact.runSlot(slot) }
                 onStorageContextRequested: function (x, y) {
                     if (compactMenu.visible) {
                         compactMenu.closeMenu()
@@ -393,7 +393,7 @@ Window {
             panelSlots: compact.panelSlots
             storage: compact.storage
             usbDevices: compact.usbDevices
-            onSlotActivated: compact.runSlot(slot)
+            onSlotActivated: function (slot) { compact.runSlot(slot) }
             onStorageActivated: compact.openStorage()
             onMoreRequested: compact.popupMoreMenu(anchor)
             onSlotContextRequested: function (slot, x, y) {

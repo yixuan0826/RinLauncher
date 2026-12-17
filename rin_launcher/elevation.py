@@ -94,7 +94,8 @@ def _restart_target() -> tuple[str, list[str], str]:
     不能跟着下一次重启走进去 —— 否则从恢复模式里「正常重启」永远退不出来。
     """
     args = [arg for arg in sys.argv[1:]
-            if arg not in ("--recovery", "--safe-mode", "--diagnostic")]
+            if arg not in ("--recovery", "--safe-mode", "--diagnostic",
+                           "--manual-restart")]
     if runtime.is_frozen():
         exe = runtime.launch_target()
         return str(exe), args, str(exe.parent)

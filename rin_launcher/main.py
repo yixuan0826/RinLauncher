@@ -8,7 +8,9 @@ Run with ``python -m rin_launcher.main`` (or ``python rin_launcher/main.py``).
 
 import json
 import logging
+import os
 import shutil
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -64,7 +66,7 @@ from RinUI import RinUIWindow
 from RinUI.core import BackdropEffect, is_windows
 from RinUI.core.config import RinConfig, init_config, is_win11
 
-from rin_launcher import __version__, atomic, effects, logging_setup
+from rin_launcher import __version__, antivirus_guard, atomic, effects, logging_setup
 from rin_launcher.action_executor import ActionExecutor
 from rin_launcher.config_manager import ConfigManager
 from rin_launcher.hotkey import GlobalHotkey
@@ -129,6 +131,10 @@ class Launcher:
         self._quit_logged = False
         # 只在小窗第一次显示时记一条启动分段，之后每次 show 都记没有意义。
         self._compact_shown_once = False
+        # 360 卡死防护：监护子进程 + 自动打开开关的轮询（首帧后启动）。
+        self._av_guard_started = False
+        self._av_guard_proc = None
+        self._av_timer = None
         self.hotkey = GlobalHotkey()
         # 系统控制（音量 / Wi-Fi / 移动热点），小窗底部那排卡片用。
         self.system_controls = SystemControls()
@@ -299,6 +305,8 @@ class Launcher:
         self.config_manager.trayEnabledChanged.connect(self.apply_tray)
         # 材质模式 / 透明度变化后，重新给所有窗口套一次背景。
         self.config_manager.settingsChanged.connect(self.apply_backdrop)
+        # 360 兼容开关被手动关掉 / 打开时，对齐本次会话的监护进程。
+        self.config_manager.settingsChanged.connect(self._sync_antivirus_guard)
         # QML 里的页面够不到窗口对象，页面级请求统一从后端转上来。
         self.config_manager.pageRequested.connect(self.show_page)
         # 托盘气泡是「通知」的一个渠道，由 ConfigManager 按类别分发；
@@ -789,6 +797,86 @@ class Launcher:
         if not self._compact_shown_once:
             self._compact_shown_once = True
             logging_setup.mark_phase("compact-window-visible")
+            # 主窗口首帧：360 卡死防护从这里开始计时/启动监护。
+            QTimer.singleShot(0, self._start_antivirus_guard)
+
+    # ------------------------------------------------------------------
+    # 360 卡死防护（见 rin_launcher/antivirus_guard.py）
+    # ------------------------------------------------------------------
+    def _start_antivirus_guard(self) -> None:
+        """首帧（或最小化启动完成）后启动 360 监护与开关轮询。
+
+        跳过条件：恢复类模式、手动重启（``--manual-restart``）、防循环标记。
+        """
+        if self._av_guard_started or self.recovery_only:
+            return
+        if antivirus_guard.MANUAL_RESTART_FLAG in sys.argv[1:]:
+            logger.info("手动重启：本次跳过 360 卡死防护")
+            return
+        config_dir = self.config_manager.config_dir
+        if antivirus_guard.consume_skip_marker(config_dir):
+            logger.info("读到 360 防循环标记：本次跳过卡死防护")
+            return
+        if antivirus_guard.consume_update_restart_marker(config_dir):
+            logger.info("本次启动来自更新后重启")
+        self._av_guard_started = True
+        self._spawn_antivirus_guard()
+        self._av_timer = QTimer()
+        self._av_timer.setInterval(3000)
+        self._av_timer.timeout.connect(self._poll_antivirus_guard)
+        self._av_timer.start()
+        QTimer.singleShot(0, self._poll_antivirus_guard)
+
+    def _spawn_antivirus_guard(self) -> None:
+        if self._av_guard_proc is not None and self._av_guard_proc.poll() is None:
+            return
+        command, cwd = antivirus_guard.guard_command(os.getpid())
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        try:
+            self._av_guard_proc = subprocess.Popen(
+                command, cwd=cwd, creationflags=flags)
+            logger.info("360 卡死防护监护进程已启动：pid=%s", self._av_guard_proc.pid)
+        except OSError:
+            logger.exception("无法启动 360 卡死防护监护进程")
+            self._av_guard_proc = None
+
+    def _stop_antivirus_guard(self) -> None:
+        process = self._av_guard_proc
+        self._av_guard_proc = None
+        if process is None:
+            return
+        try:
+            if process.poll() is None:
+                process.terminate()
+        except OSError:
+            logger.debug("终止 360 监护进程失败", exc_info=True)
+
+    def _sync_antivirus_guard(self) -> None:
+        """设置变化后对齐监护进程：手动关掉开关就停掉本次会话的防护。"""
+        if not self._av_guard_started:
+            return
+        if self.config_manager.antivirus_manual_off:
+            if self._av_guard_proc is not None:
+                logger.info("用户手动关闭了 360 卡死防护，停止本次会话的监护")
+            self._stop_antivirus_guard()
+        else:
+            self._spawn_antivirus_guard()
+
+    def _poll_antivirus_guard(self) -> None:
+        """检测到 360 在运行且开关为关时自动打开开关并写回配置。"""
+        if not self._av_guard_started:
+            return
+        if self.config_manager.antivirus_manual_off:
+            return
+        if bool(self.config_manager.config["settings"].get(antivirus_guard.SETTING_KEY)):
+            return
+        try:
+            if antivirus_guard.is_360_running():
+                self.config_manager.updateSettings(
+                    {antivirus_guard.SETTING_KEY: True})
+                logger.info("检测到 360 安全软件在运行，已自动打开 360 兼容重启开关")
+        except Exception:
+            logger.debug("360 检测失败", exc_info=True)
 
     def hide_compact(self) -> None:
         if self.compact is not None and self.compact.root_window is not None:
@@ -944,6 +1032,9 @@ class Launcher:
             "warning")
 
     def quit(self) -> None:
+        if self._av_timer is not None:
+            self._av_timer.stop()
+        self._stop_antivirus_guard()
         self.hotkey.unregister()
         self.tray.stop()
         self.system_controls.stop()
@@ -971,6 +1062,10 @@ class Launcher:
             self.show_compact()
         if not self.recovery_only and not self.config_manager.isFirstRun():
             self.config_manager.applyShellPreferences()
+            if (self.config_manager.config["settings"].get("startMinimized", False)
+                    or self.config_manager.app_mode.start_minimized):
+                # 启动时最小化：小窗没有首帧，加载流程走完就开始 360 监护。
+                QTimer.singleShot(0, self._start_antivirus_guard)
         # 这些都不是「小窗可见」的必要条件，推迟到首帧之后：
         #   * watchdog 的导入与文件监听（几十毫秒）；
         #   * schtasks 子进程查任务计划状态；
@@ -1017,6 +1112,18 @@ def main() -> int:
             else:
                 print(text)
             return 0
+    # 隐藏的 360 监护入口：主实例首帧后拉起，每 3 秒检查 360 是否在之后启动，
+    # 触发时完全退出主实例并重新拉起新实例（见 rin_launcher/antivirus_guard.py）。
+    for arg in sys.argv[1:]:
+        if arg.startswith("--guard360="):
+            from rin_launcher.antivirus_guard import run_guard
+            from rin_launcher.config_manager import peek_config_dir
+
+            try:
+                target_pid = int(arg.split("=", 1)[1].strip())
+            except ValueError:
+                return 2
+            return run_guard(target_pid, peek_config_dir())
     # 隐藏的辅助入口：三态启动方式里的任务计划重活在提权进程里干完就退，
     # 完全不进 Qt、不抢单实例锁（见 rin_launcher/autostart.py）。
     for arg in sys.argv[1:]:

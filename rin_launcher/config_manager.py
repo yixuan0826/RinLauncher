@@ -372,6 +372,9 @@ class ConfigManager(BackupMixin, NotifyMixin, ThumbsMixin, LauncherMixin, System
         self._observer: Any | None = None
         self._watcher: _ConfigWatcher | None = None
         self._quiet_until = 0.0  # ignores the watcher echo of our own writes
+        # 360 卡死防护的开关：用户在本会话里手动关掉后不再自动打开
+        # （main.py 的 360 轮询读这个标记）。
+        self.antivirus_manual_off = False
         self._icons = IconStore(self.icon_dir, BUNDLED_ICON_DIR,
                                 notify=self._icon_notify)
         # 磁盘容量缓存：(取值时间, 数据)。
@@ -565,7 +568,8 @@ class ConfigManager(BackupMixin, NotifyMixin, ThumbsMixin, LauncherMixin, System
         for key in ("showTray", "startMinimized", "animationEnabled",
                     "adminAutoElevate", "confirmAdminActions",
                     "autoBackupEnabled", "autoCheckUpdates",
-                    "updateMirrorAuto", "shortcutArrowGlobal", "ecoQosEnabled"):
+                    "updateMirrorAuto", "shortcutArrowGlobal", "ecoQosEnabled",
+                    "antivirusRestart"):
             settings[key] = bool(settings.get(key, DEFAULT_SETTINGS.get(key, False)))
         settings["autoBackupKeep"] = _clamp_int(
             settings.get("autoBackupKeep"), 8, 1, 100)
@@ -968,6 +972,7 @@ class ConfigManager(BackupMixin, NotifyMixin, ThumbsMixin, LauncherMixin, System
         previous = self._config["settings"]
         old_accent = str(previous.get("accentColor") or "")
         old_mode = str(previous.get("accentColorMode") or "")
+        had_antivirus = bool(previous.get("antivirusRestart"))
 
         # 启动方式不走这里：三态切换要碰注册表 / 任务计划，走 setStartupMode()。
         settings.pop("autoStart", None)
@@ -997,6 +1002,12 @@ class ConfigManager(BackupMixin, NotifyMixin, ThumbsMixin, LauncherMixin, System
                 if self._config["settings"].get("accentColorMode") == "system":
                     self._last_system_accent = read_system_accent_color()
                 self.accentColorChanged.emit(self.accentColor)
+            if "antivirusRestart" in settings:
+                # 手动关：本会话不再自动打开（main.py 的 360 轮询会读这个标记）。
+                if self._config["settings"].get("antivirusRestart"):
+                    self.antivirus_manual_off = False
+                elif had_antivirus:
+                    self.antivirus_manual_off = True
         return saved
 
     @Slot(bool)
@@ -1097,6 +1108,8 @@ class ConfigManager(BackupMixin, NotifyMixin, ThumbsMixin, LauncherMixin, System
         self._storage_cache = None
         self._path_cache.clear()
         self._removable_cache = None
+        # 整份配置被替换（导入 / 重载 / 恢复 / 重置）后重新检测 360。
+        self.antivirus_manual_off = False
         self.configChanged.emit()
         self.launcherChanged.emit()
         self.settingsChanged.emit()

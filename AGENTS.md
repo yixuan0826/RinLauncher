@@ -1,6 +1,6 @@
 # AGENTS.md — Rin Launcher 接手指南
 
-> 面向下一位接手的 AI / 工程师。最后更新：2026-12-15，基线 `v1.2.12-pre`（commit 见 `git log`）。
+> 面向下一位接手的 AI / 工程师。最后更新：2026-12-17，基线 `v1.2.13-pre`（commit 见 `git log`）。
 > 发布形态已定案：只有便携 zip，无安装器、无签名（见第 2 节）。
 > 规则优先级：用户当场指令 > 本文件 > 个人偏好。不确定就查代码 / 官方文档，不要凭记忆断言。
 
@@ -358,6 +358,15 @@ $rel.assets | Select-Object name, size, digest
     里反复同步调 `getRuntimeInfo()`；WMI caption 由 `main._prefetch_os_caption` 后台预热。
 25. **QML 上下文属性在窗口销毁时可能先变成 null**。绑定里读 `ConfigManager.xxx` 前先判
     `typeof ConfigManager !== "undefined" && ConfigManager`，否则关闭窗口时刷 TypeError。
+26. **360 卡死防护**（`rin_launcher/antivirus_guard.py`）：主窗口首帧后拉起隐藏的监护
+    进程 `--guard360=<pid>`（3 秒轮询），检测到 360 安全软件在目标进程之后出现就写
+    `<数据目录>/guard360-skip.flag`、发 `quit` 等 10 秒、仍在就结束自己的进程树并拉起
+    新实例；新实例读到标记就跳过本次防护（防循环）。`--manual-restart`（软件内重启 /
+    提权重启 / 重启到恢复模式）不参与；更新脚本落 `update-restart.flag` 识别更新后重启。
+    检测只读路径：`\360\Total Security\`（国际版）、`\360\360Safe\`（国内版），其余读
+    exe 的 `CompanyName`/`ProductName` 兜底（极速版）；不要改成结束 360 进程或改它的设置。
+    注意：**PEP 758 只在没有 `as` 时允许省略多异常括号**，`except (A, B) as e:` 必须保留
+    括号。
 
 ## 11. 当前基线与最近工作
 
@@ -376,11 +385,15 @@ standalone（`runtime.py` + `--quit`）；1.2.7 用 `runtime.launch_target()` /
 Win10 上不铺系统材质、靠 region 加关掉 DWM 非客户区渲染出圆角（第 10 节第 16 / 17 条）；
 托盘右键走信号加 `QMenu.aboutToShow` 双路径（第 10 节第 18 / 19 条）。
 
+1.2.13 立了一条：360 卡死防护走首帧后拉起的隐藏监护进程（第 10 节第 26 条），设置项
+`settings.antivirusRestart` 在通用页与 OOBE 都暴露；OOBE 现在是四步（含使用指引）。
+
 ### 11.2 当前发布基线
 
-每次发版后只更新这一节，历史数字不要往回改：tag / Release `v1.2.12-pre`；测试 374 passed，
+每次发版后只更新这一节，历史数字不要往回改：tag / Release `v1.2.13-pre`；测试 391 passed，
 qmllint 与 `check_qml_load` 各 58 个文件 0 失败；体积与 SHA-256 以 Release 页为准。
 1.2.12 取消了启动台搜索与 `pypinyin`，搜索只剩「开始菜单选取」里按名称的 Unicode 正则过滤。
+1.2.13 新增 360 卡死防护（`antivirus_guard.py`）与 OOBE 使用指引页。
 
 ### 11.3 下一步建议
 

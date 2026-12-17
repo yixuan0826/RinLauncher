@@ -204,7 +204,10 @@ class SystemMixin:
                 return False
         flag = {"recovery": "--recovery", "safe": "--safe-mode",
                 "diagnostic": "--diagnostic"}.get(mode, "")
-        extra = [flag] if flag else []
+        # 手动重启：新实例不参与 360 卡死防护（避免用户点一次重启又被重启）。
+        extra = ["--manual-restart"]
+        if flag:
+            extra.insert(0, flag)
         if not restart_application(extra):
             self.showToast.emit("重启失败，可以看看日志", "error")
             return False
@@ -252,7 +255,7 @@ class SystemMixin:
     @Slot(result=bool)
     def restartApplication(self) -> bool:
         """延迟 2 秒普通重启，给单实例锁留出释放时间。"""
-        if not restart_application():
+        if not restart_application(["--manual-restart"]):
             self.showToast.emit("重启失败，可以看看日志", "error")
             return False
         QTimer.singleShot(0, QCoreApplication.quit)
@@ -262,7 +265,7 @@ class SystemMixin:
     def restartAsAdmin(self) -> bool:
         if is_admin():
             return self.restartApplication()
-        if not restart_elevated_delayed():
+        if not restart_elevated_delayed(["--manual-restart"]):
             self.showToast.emit("提权重启失败，可以看看日志", "error")
             return False
         QTimer.singleShot(0, QCoreApplication.quit)

@@ -58,6 +58,9 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     # 后台任务（更新检查/下载/镜像测速/任务状态刷新）使用 Windows EcoQoS
     # 线程级节能调度；GUI、热键与按键回放永不启用。
     "ecoQosEnabled": True,
+    # 360 安全软件（国际版 / 国内版 / 极速版）卡死防护：检测到 360 在本程序
+    # 之后启动时，完全退出并重新启动一次（见 rin_launcher/antivirus_guard.py）。
+    "antivirusRestart": False,
 }
 
 # 通知分两级：功能类别 × 投递渠道。表的定义与归一化在 notifications 模块里，

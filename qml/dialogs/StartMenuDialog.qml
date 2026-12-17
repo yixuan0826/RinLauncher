@@ -299,7 +299,9 @@ AppDialog {
 
             Text {
                 anchors.centerIn: parent
-                visible: appList.count === 0 && !ConfigManager.startMenuLoading
+                visible: appList.count === 0
+                    && (typeof ConfigManager !== "undefined" && ConfigManager
+                        ? !ConfigManager.startMenuLoading : false)
                 width: parent.width - 32
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.Wrap

@@ -108,6 +108,21 @@ Item {
                     color: Theme.currentTheme.colors.textSecondaryColor
                     text: qsTr("热键需含修饰键；留空即关闭。")
                 }
+
+                FormRow {
+                    label: qsTr("360 兼容重启")
+                    description: qsTr("检测到 360 安全软件（国际版 / 国内版 / 极速版）在本程序之后启动时，立即完全退出并重新启动一次，避免启动顺序导致的卡死")
+                    Switch {
+                        id: antivirusRestartSwitch
+                        objectName: "antivirusRestartSwitch"
+                        checkedText: qsTr("开")
+                        uncheckedText: qsTr("关")
+                        onCheckedChanged: {
+                            if (!pageRoot.page || pageRoot.page.syncing) return
+                            pageRoot.page.apply("antivirusRestart", checked)
+                        }
+                    }
+                }
             }
 
             SettingsGroup {
@@ -326,6 +341,7 @@ Item {
         confirmAdminSwitch.checked = model.confirmAdminActions !== false
         arrowSwitch.checked = model.shortcutArrowGlobal !== false
         ecoQosSwitch.checked = model.ecoQosEnabled !== false
+        antivirusRestartSwitch.checked = model.antivirusRestart === true
         logCombo.currentIndex = Math.max(0,
             ["DEBUG", "INFO", "WARNING", "ERROR"].indexOf(model.logLevel || "INFO"))
         appModeInfo = ConfigManager ? ConfigManager.getAppModeInfo() : ({})

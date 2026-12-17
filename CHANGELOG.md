@@ -4,6 +4,47 @@
 [Releases](https://github.com/yixuan0826/RinLauncher/releases)。
 1.2.4-pre 起所有版本都只发布便携 `RinLauncher.zip`，不提供安装器、未签名，SmartScreen 提示属预期。
 
+## 1.2.13-pre（Remielle / 1.3.0 预发布）— 2026-12-17
+
+> **预发布**：这一版加上 360 安全软件卡死防护、OOBE 的更多预先设置与使用指引，
+> 并修掉几处 QML 判空 / 信号参数警告。资产仍为 `RinLauncher.zip`，不提供安装器、未签名。
+
+### 新增
+
+- **360 卡死防护（国际版 / 国内版 / 极速版）**：当 Rin Launcher 比 360 安全软件先启动、
+  360 随后启动时，本程序会偶发卡死（主线程停转、进程仍在、日志停写且无异常）。现在主窗口
+  首帧后拉起隐藏的监护进程（`RinLauncher.exe --guard360=<pid>`，3 秒轮询），检测到 360
+  在本程序之后出现时：写入一次性跳过标记 → 发 `quit` 并等最多 10 秒 → 仍在就结束自己这份
+  `RinLauncher.exe` 进程 → 拉起新实例；新实例读到标记后跳过本次防护，避免循环。检测只读
+  枚举进程 exe 路径：`...\360\Total Security\`（国际版）与 `...\360\360Safe\`（国内版）
+  直接命中；路径没命中的可疑进程读 exe 的 `CompanyName` / `ProductName` 兜底（覆盖极速版）。
+  不结束 360 的进程、不改它的设置、不读它的安装文件。
+- **通用页与 OOBE 开关「360 兼容重启」**（`settings.antivirusRestart`，默认关）：检测到
+  任一 360 安全软件在运行时自动打开并写入 `config.yaml`；用户手动关掉后本会话不再自动
+  打开（同时停掉本次会话的监护）。手动重启（重启 / 提权重启 / 重启到恢复模式）带
+  `--manual-restart`，不参与防护；更新安装完成后落 `update-restart.flag`，新实例识别为
+  「更新后重启」并照常参与。恢复模式、更新与导入期间不触发。
+- **OOBE 完善**：新增「使用指引」一步（右键格子编辑、标题栏「…」菜单、全局热键、存储与
+  系统控制、更新、恢复模式）；基本设置新增系统托盘图标、显示 / 隐藏热键与「360 兼容重启」
+  开关，完成页汇总行同步显示 360 兼容状态。
+
+### 修复
+
+- **关闭开始菜单对话框时刷 `TypeError`**：`StartMenuDialog.qml` 的提示文字可见性绑定裸读
+  了 `ConfigManager.startMenuLoading`，窗口销毁后 `ConfigManager` 已为 null（每关一次
+  刷若干条 `Cannot read property 'startMenuLoading' of null`）。补上与 BusyIndicator
+  相同的判空。
+- **信号处理器注入参数警告**：`CompactStorageRow` / `CompactTile` / `CompactMiniBar` /
+  `CompactRow` / `CompactPanel` / `CompactWindow` 的 `onClicked` / `onActivated` /
+  `onSlotActivated` 改为声明形参（`function (mouse)` / `function (slot)`），消除 Qt 6
+  「Parameter "…" is not declared. Injection of parameters into signal handlers is
+  deprecated」刷屏。
+
+### 说明
+
+- Python 3.15 语法迁移复查：带 `as` 的多异常 `except (A, B) as e:` 仍须保留括号（PEP 758
+  只允许不带 `as` 时省略括号），现有 3 处是正确写法，不改。
+
 ## 1.2.12-pre（Remielle / 1.3.0 预发布）— 2026-12-15
 
 > **预发布**：这一版把上一轮挖下的几处坑填掉并清掉历史包袱：`repair.zip` 生成链路可自愈，

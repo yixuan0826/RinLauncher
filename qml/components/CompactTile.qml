@@ -118,7 +118,7 @@ Item {
         hoverEnabled: true
         acceptedButtons: Qt.LeftButton | Qt.RightButton
 
-        onClicked: {
+        onClicked: function (mouse) {
             if (tile.empty) {
                 return
             }

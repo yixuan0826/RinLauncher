@@ -93,7 +93,7 @@ Item {
                     anchors.fill: parent
                     cursorShape: Qt.PointingHandCursor
                     acceptedButtons: Qt.LeftButton | Qt.RightButton
-                    onClicked: {
+                    onClicked: function (mouse) {
                         if (mouse.button === Qt.RightButton) {
                             var global = mapToGlobal(mouse.x, mouse.y)
                             root.storageContextRequested(global.x, global.y)
@@ -209,7 +209,7 @@ Item {
                     enabled: usbCard.device !== null
                     cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
                     acceptedButtons: Qt.LeftButton | Qt.RightButton
-                    onClicked: {
+                    onClicked: function (mouse) {
                         if (mouse.button === Qt.RightButton) {
                             if (!usbCard.device) {
                                 return

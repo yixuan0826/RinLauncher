@@ -69,7 +69,7 @@ Item {
                 scaleFactor: panel.scaleFactor
                 slots: panel.lineAt(index)
                 tileSizeOverride: panel.tileSize
-                onActivated: panel.activated(slot)
+                onActivated: function (slot) { panel.activated(slot) }
                 onContextMenuRequested: function (slot, x, y) {
                     panel.contextMenuRequested(slot, x, y)
                 }

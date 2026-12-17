@@ -8,8 +8,9 @@ import "dialogs"
 
 // 首次启动引导（OOBE）。
 //
-// 三步：认识启动台 → 基本设置 → 完成。设置项只保留第一次真正需要决定的几项，
-// 其余都留在设置窗口里。完成后由后端把 appmodset.conf 的 first-run 写回 false。
+// 四步：认识启动台 → 基本设置 → 使用指引 → 完成。设置项只保留第一次真正
+// 需要决定的几项，其余都留在设置窗口里。完成后由后端把 appmodset.conf 的
+// first-run 写回 false。
 FluentWindowBase {
     id: oobe
 
@@ -21,7 +22,7 @@ FluentWindowBase {
     titleEnabled: true
 
     property int step: 0
-    readonly property int lastStep: 2
+    readonly property int lastStep: 3
     property var model: ({})
     property bool saving: false
     // 用户在这一页选的形态，与第二页的「启动台形态」共用。
@@ -65,6 +66,9 @@ FluentWindowBase {
         animationSwitch.checked = model.animationEnabled !== false
         minimizeSwitch.checked = model.startMinimized === true
         arrowSwitch.checked = model.shortcutArrowGlobal !== false
+        traySwitch.checked = model.showTray !== false
+        hotkeyField.value = model.globalHotkey || "Ctrl+Space"
+        antivirusSwitch.checked = model.antivirusRestart === true
         pendingMode = model.compactMode === "mini" ? "mini" : "normal"
         modeCombo.currentIndex = pendingMode === "mini" ? 1 : 0
         startupSwitch.checked = (model.startupMode || "off") !== "off"
@@ -101,6 +105,9 @@ FluentWindowBase {
             "startMinimized": minimizeSwitch.checked,
             "animationEnabled": animationSwitch.checked,
             "shortcutArrowGlobal": arrowSwitch.checked,
+            "showTray": traySwitch.checked,
+            "globalHotkey": hotkeyField.value,
+            "antivirusRestart": antivirusSwitch.checked,
             "compactMode": oobe.pendingMode,
             // 重新打开 OOBE 时不要把「管理员自启动」降级成普通自启动：
             // 开关只表达「开 / 关」，具体形态沿用原配置。
@@ -134,7 +141,7 @@ FluentWindowBase {
                 spacing: 8
 
                 Repeater {
-                    model: 3
+                    model: 4
                     delegate: Rectangle {
                         Layout.fillWidth: true
                         Layout.preferredHeight: 4
@@ -355,6 +362,40 @@ FluentWindowBase {
                             checked: oobe.model.shortcutArrowGlobal !== false
                         }
                     }
+
+                    FormRow {
+                        label: qsTr("系统托盘图标")
+                        Switch {
+                            id: traySwitch
+                            checkedText: qsTr("开")
+                            uncheckedText: qsTr("关")
+                            checked: oobe.model.showTray !== false
+                        }
+                    }
+
+                    FormRow {
+                        label: qsTr("显示 / 隐藏热键")
+                        description: qsTr("需要包含修饰键；留空即关闭")
+                        HotkeyField {
+                            id: hotkeyField
+                            Layout.preferredWidth: 260
+                        }
+                    }
+                }
+
+                SettingsGroup {
+                    title: qsTr("启动兼容")
+                    iconKey: "ic_fluent_shield_20_regular"
+
+                    FormRow {
+                        label: qsTr("360 兼容重启")
+                        description: qsTr("检测到 360 安全软件（国际版 / 国内版 / 极速版）在本程序之后启动时，立即完全退出并重新启动一次，避免启动顺序导致的卡死")
+                        Switch {
+                            id: antivirusSwitch
+                            checkedText: qsTr("开")
+                            uncheckedText: qsTr("关")
+                        }
+                    }
                 }
 
                 Text {
@@ -362,15 +403,88 @@ FluentWindowBase {
                     wrapMode: Text.Wrap
                     typography: Typography.Caption
                     color: Theme.currentTheme.colors.textSecondaryColor
-                    text: qsTr("更多选项（热键、通知、备份、更新通道）可以在设置窗口里调整。")
+                    text: qsTr("更多选项（通知、备份、更新通道、日志级别）可以在设置窗口里调整。")
                 }
             }
 
-            // ── 第三步：完成 ──
+            // ── 第三步：使用指引 ──
+            ColumnLayout {
+                Layout.fillWidth: true
+                visible: oobe.step === 2
+                spacing: 12
+
+                Text {
+                    typography: Typography.TitleLarge
+                    color: Theme.currentTheme.colors.textColor
+                    text: qsTr("几件常用的事")
+                }
+
+                Repeater {
+                    model: [
+                        { icon: "ic_fluent_edit_20_regular",
+                          title: qsTr("右键格子编辑"),
+                          text: qsTr("右键任意格子可以编辑或移除它，也可以在右键菜单里以管理员身份运行。") },
+                        { icon: "ic_fluent_settings_20_regular",
+                          title: qsTr("标题栏「…」菜单"),
+                          text: qsTr("小窗标题栏的「更多」可以打开设置、切换完整 / 迷你形态、隐藏小窗或退出程序。") },
+                        { icon: "ic_fluent_keyboard_20_regular",
+                          title: qsTr("全局热键"),
+                          text: qsTr("随时按热键显示或隐藏小窗，默认 Ctrl+Space，可在设置 → 通用里修改。") },
+                        { icon: "ic_fluent_hard_drive_20_regular",
+                          title: qsTr("存储与系统控制"),
+                          text: qsTr("小窗底部的卡片可以查看磁盘与 U 盘，调节音量、Wi-Fi 与移动热点。") },
+                        { icon: "ic_fluent_arrow_download_20_regular",
+                          title: qsTr("更新"),
+                          text: qsTr("设置 → 更新里可以选择更新通道与自动更新方式；更新不会改动启动台内容。") },
+                        { icon: "ic_fluent_wrench_20_regular",
+                          title: qsTr("出问题时"),
+                          text: qsTr("恢复模式是独立进程：可切换安全 / 诊断模式、恢复备份或重置配置。") }
+                    ]
+                    delegate: Frame {
+                        Layout.fillWidth: true
+                        implicitHeight: 68
+                        radius: Theme.currentTheme.appearance.windowRadius
+                        border.width: 1
+                        border.color: Theme.currentTheme.colors.windowBorderColor
+
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.margins: 12
+                            spacing: 12
+
+                            AppIcon {
+                                Layout.alignment: Qt.AlignVCenter
+                                iconKey: modelData.icon
+                                iconSize: 22
+                                tint: Theme.currentTheme.colors.primaryColor
+                            }
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                Layout.alignment: Qt.AlignVCenter
+                                spacing: 2
+                                Text {
+                                    typography: Typography.BodyStrong
+                                    color: Theme.currentTheme.colors.textColor
+                                    text: modelData.title
+                                }
+                                Text {
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.Wrap
+                                    typography: Typography.Caption
+                                    color: Theme.currentTheme.colors.textSecondaryColor
+                                    text: modelData.text
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ── 第四步：完成 ──
             ColumnLayout {
                 Layout.fillWidth: true
                 Layout.alignment: Qt.AlignHCenter
-                visible: oobe.step === 2
+                visible: oobe.step === 3
                 spacing: 12
 
                 Item { Layout.preferredHeight: 40 }
@@ -404,11 +518,12 @@ FluentWindowBase {
                     wrapMode: Text.Wrap
                     typography: Typography.Caption
                     color: Theme.currentTheme.colors.textSecondaryColor
-                    text: qsTr("形态：%1 ｜ 主题：%2 ｜ 磁贴：%3 ｜ 开机自启：%4")
+                    text: qsTr("形态：%1 ｜ 主题：%2 ｜ 磁贴：%3 ｜ 开机自启：%4 ｜ 360 兼容：%5")
                         .arg(oobe.pendingMode === "mini" ? qsTr("迷你模式") : qsTr("完整启动台"))
                         .arg([qsTr("跟随系统"), qsTr("浅色"), qsTr("深色")][themeCombo.currentIndex])
                         .arg([qsTr("小"), qsTr("中"), qsTr("大")][tileCombo.currentIndex])
                         .arg(startupSwitch.checked ? qsTr("开") : qsTr("关"))
+                        .arg(antivirusSwitch.checked ? qsTr("开") : qsTr("关"))
                 }
 
                 Button {

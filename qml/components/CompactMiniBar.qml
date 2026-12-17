@@ -64,7 +64,7 @@ Item {
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
                     acceptedButtons: Qt.LeftButton | Qt.RightButton
-                    onClicked: {
+                    onClicked: function (mouse) {
                         if (mouse.button === Qt.RightButton) {
                             var global = mapToGlobal(mouse.x, mouse.y)
                             root.slotContextRequested(modelData, global.x, global.y)
@@ -136,7 +136,7 @@ Item {
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
                 acceptedButtons: Qt.LeftButton | Qt.RightButton
-                onClicked: {
+                onClicked: function (mouse) {
                     if (mouse.button === Qt.RightButton) {
                         var global = mapToGlobal(mouse.x, mouse.y)
                         root.storageContextRequested(global.x, global.y)
@@ -208,7 +208,7 @@ Item {
                 enabled: root.usbDevices.length > 0
                 cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
                 acceptedButtons: Qt.LeftButton | Qt.RightButton
-                onClicked: {
+                onClicked: function (mouse) {
                     if (mouse.button === Qt.RightButton) {
                         if (root.usbDevices.length === 0) {
                             return
