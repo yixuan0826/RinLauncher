@@ -45,6 +45,39 @@ def wait(milliseconds: int) -> None:
     loop.exec()
 
 
+def page_ready(settings: Any, object_name: str) -> bool:
+    """NavigationView 的 currentPage 在替换前就更新了，要等 StackView 真的换成目标页。"""
+    expression = QQmlExpression(
+        settings.engine.rootContext(), settings.root_window,
+        "(function () {"
+        " function findStack(item) {"
+        " var kids = item.children || [];"
+        " for (var i = 0; i < kids.length; ++i) {"
+        " var c = kids[i];"
+        " if (c.currentItem !== undefined && c.busy !== undefined) return c;"
+        " var r = findStack(c);"
+        " if (r) return r;"
+        " }"
+        " return null;"
+        " }"
+        " var stack = findStack(navigationView);"
+        " return !!(stack && !stack.busy && stack.currentItem"
+        f" && stack.currentItem.objectName === '{object_name}');"
+        "})()")
+    value = expression.evaluate()
+    return bool(value[0]) if isinstance(value, tuple) else bool(value)
+
+
+def wait_for_page(settings: Any, url_suffix: str, object_name: str,
+                  attempts: int = 40) -> bool:
+    for _ in range(attempts):
+        wait(150)
+        current = str(settings.root_window.property("currentPageUrl") or "")
+        if current.endswith(url_suffix) and page_ready(settings, object_name):
+            return True
+    return False
+
+
 def grab(window: Any, name: str, background: str = "#cdd8e4") -> str:
     """抓窗口内容，并合成到一块纯色底上（云母背景在抓图里是透明的）。"""
     image = window.grabWindow()
@@ -287,19 +320,15 @@ def main() -> int:
                        "WindowPage.qml", "NotificationPage.qml", "UpdatePage.qml",
                        "BackupPage.qml", "StoragePage.qml", "AboutPage.qml",
                        "AcknowledgementPage.qml"]
-            # 切页是异步的：只写 currentIndex 时左侧高亮立刻变、右侧内容还没跟上，
-            # 直接等固定时长会拍到上一页（1.2.11 的「关于」截图就拍成了存储页）。
-            # 这里轮询 NavigationView 的 currentPageUrl，确认真的切过去了再抓。
+            # 切页是异步的：只写 currentIndex 时左侧高亮立刻变、右侧内容还没跟上；
+            # 只查 currentPageUrl 也不够 —— 它在 stackView.replace 之前就更新了，
+            # 页面组件还没建好时会抓到上一页。要等 StackView 的 currentItem 真换成目标页。
             stalled: list[str] = []
             for index, section in enumerate(names):
                 name = f"settings-{section}"
                 page.setProperty("currentIndex", index)
-                for _ in range(30):
-                    wait(200)
-                    current = str(settings.root_window.property("currentPageUrl") or "")
-                    if current.endswith(targets[index]):
-                        break
-                else:
+                if not wait_for_page(settings, targets[index],
+                                     targets[index].removesuffix(".qml")):
                     stalled.append(name)
                 # 页面到位之后再给一帧，让布局与图片解码落定。
                 wait(350)
@@ -336,11 +365,7 @@ def main() -> int:
         wait(600)
         if page is not None:
             page.setProperty("currentIndex", 4)
-            for _ in range(30):
-                wait(200)
-                current = str(settings.root_window.property("currentPageUrl") or "")
-                if current.endswith("UpdatePage.qml"):
-                    break
+            wait_for_page(settings, "UpdatePage.qml", "UpdatePage")
         wait(350)
         report["screenshots"]["settings-update-min"] = grab(
             settings.root_window, "settings-update-900x620", backdrop)
