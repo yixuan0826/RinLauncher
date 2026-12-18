@@ -137,7 +137,7 @@ AppDialog {
             Layout.fillWidth: true
             spacing: 8
 
-            TextField {
+            AppTextField {
                 id: searchField
                 objectName: "startMenuSearchField"
                 Layout.fillWidth: true

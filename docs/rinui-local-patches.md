@@ -95,4 +95,19 @@ Windows 11 的窗口圆角是 8px，DWM 按 8px 裁切窗口；QML 背景画 7px
 | 4 `Utils.accentIconColor` | 0.5.0 没有该属性 | 仓库 QML 未使用，忽略 |
 | 5 配置路径 / 平台缓存 | `PATH` 改用 `QStandardPaths` + `init_config()`（`RinUIWindow.__init__` 自动调用） | 上游方案更优，直接采纳；`lru_cache` 仍缺，可接受 |
 | 6 `windowRadius` 7 | 主题里仍是 7 | 暂未覆盖，与 Win11 的 8px 差 1px |
-。
+
+## 1.3.0 现状补充（2026-12-18）
+
+- **TextField / ComboBox 不再使用**：RinUI 0.5.0 的 `TextField` 每个实例内嵌
+  `TextInputMenu`，`ComboBox` 还带自绘菜单与内嵌输入框；实测单个多占 8~10 MB
+  内存。项目统一用 `qml/components/AppTextField.qml` 与重写后的
+  `qml/components/RinComboBox.qml`（Qt Quick Controls Basic + 自绘样式，原生
+  `activated(index)` 信号）。
+- **NavigationBar 的 `AcrylicBrush`**：`SettingsWindow.qml` 在 `Component.onCompleted`
+  通过 `disableNavigationBackdrop()` 关掉它 —— 设置窗口最小 900 宽，那块背景按
+  RinUI 的显示条件永远不可见，但底下的 `ShaderEffectSource` / `MultiEffect` 会随
+  切页反复捕获整页。不改 RinUI 本体。
+- **Slider**：构造期仍打印 `TypeError: Cannot read property 'height' of null`
+  （每个 Slider 几条），属控制台噪音，未 fork。
+- **`windowRadius` 7**：保持 7；窗口圆角由 DWM（Win11）/ `SetWindowRgn`（Win10）
+  处理，卡片与弹窗共用主题里的 7px。

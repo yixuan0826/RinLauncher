@@ -118,7 +118,7 @@ ColumnLayout {
         // 行按动作类型条件显示：按键动作没有目标，整个隐藏。
         visible: form.actionType !== "keyboard"
         objectName: "actionFormTargetRow"
-        TextField {
+        AppTextField {
             id: targetField
             Layout.fillWidth: true
             placeholderText: form.targetHint()
@@ -141,7 +141,7 @@ ColumnLayout {
         // 参数 / 工作目录 / 管理员只对文件与命令行有意义。
         visible: form.actionType === "file" || form.actionType === "cmd"
         objectName: "actionFormArgsRow"
-        TextField {
+        AppTextField {
             id: argsField
             Layout.fillWidth: true
             placeholderText: qsTr("启动参数（可选，含空格时整段加引号）")
@@ -152,7 +152,7 @@ ColumnLayout {
         label: qsTr("工作目录")
         visible: form.actionType === "file" || form.actionType === "cmd"
         objectName: "actionFormWorkdirRow"
-        TextField {
+        AppTextField {
             id: workdirField
             Layout.fillWidth: true
             placeholderText: qsTr("留空则使用目标所在目录")

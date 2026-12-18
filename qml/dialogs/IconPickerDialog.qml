@@ -259,7 +259,7 @@ AppDialog {
 
                 FormRow {
                     label: qsTr("文件")
-                    TextField {
+                    AppTextField {
                         Layout.fillWidth: true
                         placeholderText: qsTr("程序、快捷方式或图片的路径")
                         text: picker.extractPath

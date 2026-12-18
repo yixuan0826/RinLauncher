@@ -66,7 +66,7 @@ from RinUI import RinUIWindow
 from RinUI.core import BackdropEffect, is_windows
 from RinUI.core.config import RinConfig, init_config, is_win11
 
-from rin_launcher import __version__, antivirus_guard, atomic, effects, logging_setup
+from rin_launcher import __version__, antivirus_guard, atomic, effects, logging_setup, memory
 from rin_launcher.action_executor import ActionExecutor
 from rin_launcher.config_manager import ConfigManager
 from rin_launcher.hotkey import GlobalHotkey
@@ -971,6 +971,8 @@ class Launcher:
         """编辑 / 设置窗口的关闭按钮只收起自己 —— 小窗还在，程序不退出。"""
         if window.root_window is not None:
             window.root_window.hide()
+        # 页面对象树销毁后系统堆不一定马上归还工作集页，关窗后整理一次。
+        memory.trim_working_set()
         if (not self.tray.started and not self._visible(self.compact)
                 and not self._visible(self.editor) and not self._visible(self.settings)
                 and not self._visible(self.recovery) and not self._visible(self.oobe)):

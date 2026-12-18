@@ -92,7 +92,7 @@ ColumnLayout {
         visible: root.kind === "path" && root.pathType === "file"
         label: qsTr("文件位置")
         description: qsTr("点开时打开所在目录并选中文件")
-        TextField {
+        AppTextField {
             Layout.fillWidth: true
             placeholderText: qsTr("例如 C:\\Tools\\notes.txt")
             text: root.path

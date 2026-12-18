@@ -244,7 +244,7 @@ def _zip_asset(name: str = "RinLauncher.zip") -> list[dict]:
 
 def test_update_and_rollback_lists_are_separate(qapp, tmp_path):
     payload = [
-        {"tag_name": "v1.3.0", "assets": _zip_asset()},
+        {"tag_name": "v99.0.0", "assets": _zip_asset()},
         {"tag_name": "v1.2.2", "assets": _zip_asset()},
         {"tag_name": "v1.2.1-pre", "prerelease": True, "assets": _zip_asset()},
     ]
@@ -253,7 +253,7 @@ def test_update_and_rollback_lists_are_separate(qapp, tmp_path):
     try:
         updater._apply_releases(parse_releases(payload))
         # 顶部默认选中较新的更新，但回滚列表只收低于当前版本的 Release。
-        assert updater.selectedRelease["version"] == "1.3.0"
+        assert updater.selectedRelease["version"] == "99.0.0"
         assert updater.canDownload is True
         assert [item["version"] for item in updater.rollbackReleases] == [
             "1.2.2", "1.2.1-pre"]
@@ -262,7 +262,7 @@ def test_update_and_rollback_lists_are_separate(qapp, tmp_path):
 
         updater.selectRollback(1)
         assert updater.rollbackRelease["version"] == "1.2.1-pre"
-        assert updater.selectedRelease["version"] == "1.3.0"
+        assert updater.selectedRelease["version"] == "99.0.0"
         assert updater.canDownloadRollback is True
     finally:
         manager.stopWatching()

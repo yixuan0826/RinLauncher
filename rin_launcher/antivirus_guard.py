@@ -245,15 +245,6 @@ def enumerate_processes() -> list[tuple[int, str, str]]:
     return entries
 
 
-def find_360_processes() -> list[dict[str, object]]:
-    """当前运行的 360 安全软件进程列表（pid / name / path）。"""
-    found: list[dict[str, object]] = []
-    for pid, name, path in enumerate_processes():
-        if is_360_process(name, path):
-            found.append({"pid": pid, "name": name, "path": path})
-    return found
-
-
 def is_360_running() -> bool:
     """是否有 360 安全软件（国际版 / 国内版 / 极速版）在运行。"""
     for _pid, name, path in enumerate_processes():

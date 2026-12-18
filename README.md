@@ -4,8 +4,8 @@
 > 自启动等功能会接触系统，请自行评估风险后使用。
 
 基于 **RinUI（PySide6 + QML）** 的 Windows 桌面启动台：常驻右下角的小窗负责「点一下
-即可」，编辑与设置各自独立成窗。当前 **1.2.13-pre**（**Remielle**）是 1.3.0 的 Nuitka 预发布
-验证版（Python 3.15 / RinUI 0.5.0 / PySide6 6.12），变更见 [CHANGELOG.md](CHANGELOG.md)。
+即可」，编辑与设置各自独立成窗。当前 **1.3.0**（**Remielle**）：相对 `v1.2.3` 的首个 Nuitka
+稳定版（Python 3.15 / RinUI 0.5.0 / PySide6 6.12），变更见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 功能
 
@@ -19,6 +19,7 @@
 | 🛡 **恢复与清理** | 恢复模式是独立进程（主程序退出，只剩恢复窗口）：安全 / 诊断模式、恢复备份、重置配置；autoclean 清理旧框架遗留、更新残留与缩略图缓存 |
 | 🔔 **通知与输入** | 通知按类别选渠道（应用内 / 托盘气泡 / 原生 Toast）；可录制组合键与长按，兼容中日韩输入法；图标取 Fluent / Lawnicons / 自定义 / exe·dll·lnk·UWP 包清单 |
 | 🔄 **360 兼容** | 检测到 360 安全软件（国际版 / 国内版 / 极速版）在本程序之后启动时，完全退出并重新启动一次，避开启动顺序导致的卡死；通用页与 OOBE 都有开关（检测到 360 自动打开） |
+| ⚡ **内存与性能** | 编辑页的格子 / 开始菜单 / 图标选择器按需加载、关闭即卸载；输入框与下拉框用轻量实现；切页、关窗后释放空闲工作集。三个窗口共享一个 QML 引擎并错开预热 |
 
 ---
 
@@ -46,9 +47,16 @@ python scripts/build_nuitka.py --zig --upx  # 没有 MSVC 时用 Nuitka 自带 Z
 ```
 
 产物是 `dist/RinLauncher/`，CI 生成 `RinLauncher.zip`；构建脚本会裁掉 WebEngine、3D、
-Charts、OpenGL 等未使用模块。只发布便携 zip，不提供安装器；未签名产物的 SmartScreen
-提示属预期 —— 点「更多信息」→「仍要运行」即可。发布页同时给出 zip 的 SHA-256，
-不放心二进制时也可以按上面的方式从源码运行。
+Charts、OpenGL 等未使用模块。只发布便携 zip，不提供安装器。
+
+**首次运行被 SmartScreen 拦住**：未签名产物会弹「Windows 已保护你的电脑」，属预期行为。
+点「更多信息」→「仍要运行」即可；不想运行未签名二进制时，也可以按上面的方式从源码运行。
+
+**信任与校验**：发布页给出 `RinLauncher.zip` 的 SHA-256，可下载后本地复算。更新器的
+sha256 取自 GitHub Release API —— 它拦得住镜像污染与传输损坏，但**不等于验证了发布者**：
+信任根是 GitHub 账号本身，仓库被攻破时 digest 会跟着改。不放心时请从源码运行，或用
+GitHub 的 Source code zip 自行构建。升级前还会检查安装目录是否可写，只读位置会明确
+提示「请把程序移到用户目录后重试」。
 
 ## 更新与修复
 
@@ -112,6 +120,12 @@ settings:
 模块划分、UI 规则、发布流程与踩坑见 [`AGENTS.md`](AGENTS.md)。常用检查：`ruff check rin_launcher
 tests scripts`、`pytest -q`；真机 UI 抓图用 `python scripts/verify_ui.py`（图出到 `build/verify-ui/`）；
 启动路径诊断用 `RinLauncher.exe --runtime-info=<json>`；冷启动分段用 `python scripts/bench_startup.py`。
+
+## 版本记录
+
+- **1.3.0**（2026-12-18）：当前版本。相对 `v1.2.3` 的首个 Nuitka 稳定版，汇总
+  `1.2.4-pre` ～ `1.2.13-pre` 与 1.3.0 收尾，完整条目见 [CHANGELOG.md](CHANGELOG.md)。
+- **1.2.3**（2026-11-18）：PyInstaller 时代的最后一个 1.2.x 维护版（U 盘固定卡片）。
 
 ## 已知限制
 

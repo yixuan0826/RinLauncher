@@ -114,7 +114,6 @@ Item {
         anchors.verticalCenter: parent.verticalCenter
         wrapMode: Text.NoWrap
         elide: Text.ElideRight
-        font.family: "Consolas"
         color: field.value
             ? Theme.currentTheme.colors.textColor
             : Theme.currentTheme.colors.textSecondaryColor

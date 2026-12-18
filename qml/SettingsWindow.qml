@@ -106,6 +106,26 @@ FluentWindow {
         }
     }
 
+    // RinUI NavigationView 的导航栏背景里挂着一个 AcrylicBrush（sourceItem 是整个
+    // 页面 StackView）。设置窗口最小宽度就是 900，那块背景按它的显示条件永远不可见，
+    // 但底下的 ShaderEffectSource / MultiEffect 仍会在切页时重新捕获整页并做模糊，
+    // 实测让每次切页多占一部分内存。窗口就绪后把这类背景特效关掉。
+    function disableNavigationBackdrop(item) {
+        if (!item) {
+            return
+        }
+        var kids = item.children
+        for (var i = 0; i < kids.length; ++i) {
+            var child = kids[i]
+            if (child.sourceItem !== undefined) {
+                child.enabled = false
+                child.live = false
+                child.visible = false
+            }
+            disableNavigationBackdrop(child)
+        }
+    }
+
     Component.onCompleted: {
         // 切页过渡来自 RinUI 的 pushEnter 动画（animationSpeedMiddle 默认 667 ms）：
         // 每次点左侧导航都要滑近 0.7 秒，叠加页面实例化的耗时就是「设置界面卡顿」。
@@ -113,6 +133,7 @@ FluentWindow {
         if (Utils.animationSpeedMiddle > 200) {
             Utils.animationSpeedMiddle = 200
         }
+        disableNavigationBackdrop(settingsWindow.navigationView.navigationBar)
         applyAccentColor()
         applyThemeSetting()
         SettingsStore.bootstrap()
@@ -178,7 +199,23 @@ FluentWindow {
 
     property Connections pageWatcher: Connections {
         target: settingsWindow.navigationView
-        function onPageChanged() { settingsWindow.syncIndexFromPage() }
+        function onPageChanged() {
+            settingsWindow.syncIndexFromPage()
+            trimTimer.restart()
+        }
+    }
+
+    // 切页会销毁上一页整棵 QML 对象树、重建下一页；Windows 堆不一定会马上把空闲
+    // 工作集页还给系统。等切页动画安静下来后让后端整理一次。
+    Timer {
+        id: trimTimer
+        interval: 900
+        repeat: false
+        onTriggered: {
+            if (typeof ConfigManager !== "undefined" && ConfigManager) {
+                ConfigManager.trimWorkingSet()
+            }
+        }
     }
 
     RinToast {

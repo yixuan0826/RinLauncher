@@ -387,7 +387,7 @@ ColumnLayout {
                 text: qsTr("键码")
             }
 
-            TextField {
+            AppTextField {
                 id: vkField
                 objectName: "keyboardVkField"
                 width: 96
@@ -410,7 +410,7 @@ ColumnLayout {
                 text: qsTr("名称")
             }
 
-            TextField {
+            AppTextField {
                 id: nameField
                 objectName: "keyboardNameField"
                 width: 150
@@ -432,7 +432,7 @@ ColumnLayout {
                 text: qsTr("延迟")
             }
 
-            TextField {
+            AppTextField {
                 id: delayField
                 objectName: "keyboardDelayField"
                 width: 110

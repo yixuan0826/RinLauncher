@@ -822,6 +822,13 @@ class ConfigManager(BackupMixin, NotifyMixin, ThumbsMixin, LauncherMixin, System
     def openLogFolder(self) -> None:
         self._reveal(self.log_dir)
 
+    @Slot()
+    def trimWorkingSet(self) -> None:
+        """设置页切页 / 重对话框卸载后，请系统回收本进程的工作集页。"""
+        from rin_launcher import memory
+
+        memory.trim_working_set()
+
     @Slot(result=bool)
     def clearLogs(self) -> bool:
         """删除历史日志（当前正在写的文件会被跳过）。"""

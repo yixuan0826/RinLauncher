@@ -4,6 +4,105 @@
 [Releases](https://github.com/yixuan0826/RinLauncher/releases)。
 1.2.4-pre 起所有版本都只发布便携 `RinLauncher.zip`，不提供安装器、未签名，SmartScreen 提示属预期。
 
+## 1.3.0（Remielle）— 2026-12-18
+
+> **正式版**，对照基线 `v1.2.3`。这里汇总 `1.2.4-pre` ～ `1.2.13-pre` 十个预发布验证版
+> 以及 1.3.0 收尾的全部用户可见变化。仍然只发布便携 `RinLauncher.zip`，不提供安装器；
+> 未签名，SmartScreen 提示属预期。
+
+### 相对 v1.2.3 的主要变化
+
+**打包与运行环境**
+
+- 发布构建从 PyInstaller 迁移到 **Nuitka standalone**（1.2.4-pre）；UPX 只对主 exe 做
+  `--best`，不压 `.pyd` / Qt DLL、不启用 `--upx-all`（Control Flow Guard 红线不变）；
+  zip 体积门禁 100 MiB。运行时升到 **Python 3.15.2 / PySide6 6.12.1 / RinUI 0.5.0**，
+  代码同步到 Python 3.15 语法（惰性注解、PEP 758、PEP 695）。
+- 随包内置 **MiSans Medium(380) / Bold(630)** 两档字体与许可 PDF；随包 MiSans 图标
+  与许可证纳入鸣谢页。
+- 安装路径统一走 `runtime.launch_target()` / `adopt_canonical_executable()`：
+  自启动、重启、更新、修复与通知注册不再使用 Nuitka standalone 下不存在的
+  `python.exe` 路径；`--runtime-info=<json>` 可导出路径诊断，`--quit` 让主实例优雅退出。
+
+**界面**
+
+- 设置窗口改用 RinUI `FluentWindow` + `NavigationView`（9 个分类页，共用 `SettingsStore`
+  单例）；启动台编辑窗口改用 `FluentWindowBase`（无侧栏）。「关于」与「鸣谢」拆成两页，
+  关于页显示构建信息（构建分支 / 提交 / 时间 / 系统 / Python / PySide6 / Nuitka / UPX）
+  与精确系统版本，本地构建给非官方分发警示；鸣谢页列 MiSans / RinUI / Lawnicons 的官网
+  与许可证入口。
+- 设置 / 编辑 / 小窗三个窗口**共享同一个 QML 引擎**，并在启动后错开预热，首次打开
+  设置或编辑窗口明显更快。
+- **OOBE 重做**为四步（认识启动台 / 基本设置 / 使用指引 / 完成）；基本设置增加系统托盘、
+  显示 / 隐藏热键、360 兼容重启，完成页汇总同步。
+- 窗口外观：Win11 走系统圆角与云母 / 亚克力，Win10 放弃系统材质、改用不透明卡片 +
+  窗口裁剪区 + 关掉 DWM 非客户区渲染出圆角（透明度设置在 Win10 上停用并说明）；
+  启动台整体缩放（窗口 / 格子 / 字号 / 间距 / 圆角 / 迷你条 / 菜单一起乘系数），
+  「窗口」页可设贴角、偏移与跟随系统缩放；新增可选动画开关。
+- 托盘右键菜单改用 QML 浮层（与启动台右键菜单同一套圆角与间距），修复管理员权限下
+  托盘点击无响应的问题（走信号 + `QMenu.aboutToShow` 双路径）；托盘 / 热键 / 系统控制
+  轮询在首帧后启动，轮询间隔 3 秒。
+- 新增「通知」设置页：按功能类别选应用内 / 托盘气泡 / 原生 Toast 渠道，可一键注册
+  Windows 通知。
+- **启动台搜索整体移除**（1.2.12）：编辑页的搜索框、`rin_launcher/search.py` 与
+  `pypinyin` 一并删除；搜索只剩「开始菜单选取」里按应用名称的 Unicode 正则过滤
+  （非法正则按字面量回退并提示）。开始菜单导入合并普通 / UWP / WSA / WSL，UWP 从
+  包清单、WSA 从 `IconLocation` 取真实图标；快捷方式条目名统一取 `.lnk` 文件名。
+- 开机自启动项指向旧路径时启动 12 秒后弹一次提示；高分屏下从 exe / dll / lnk / UWP
+  提取的图标与开始菜单缩略图至少落成 128×128 PNG。
+
+**更新、修复与清理**
+
+- 更新器重写为「Release 列表 + 手动选版本」：通道三档（正式版 / 预览版 / 全部），
+  自动更新四档（关闭 / 仅通知 / 下载待装 / 立即安装），镜像可切 GitHub / ghfast / ghproxy
+  并测速，下载包按 GitHub API digest 做 sha256 校验、解压后按 `install-manifest.json`
+  逐文件校验，支持旧版本回滚。
+- **修复统一到 `repair.zip`**：每次更新成功后把本次 zip 留在安装目录，`repair.ps1 -Restore`
+  可脱离主程序解压覆盖（保留 `data/`），缺包时启动自动从 updates 里的本次发布包补生成；
+  旧的 `backup-*` 目录与 `restore-backup.ps1` 整体下线。
+- 新增 autoclean（设置 → 存储 / 恢复窗口）：清 PyInstaller 时代的 `_internal/`、旧回滚包
+  `old.zip`、更新残留与缩略图缓存，先算可释放空间再确认；`repair-next.zip` 不归清理管。
+- 离线包安装前须逐字输入「我确认执行并自担风险」；升级前检查安装目录**是否可写**
+  （只读位置给出可操作提示并拒绝安装，不再拉起脚本失败一次再回滚）。
+- `config.yaml` 与 `rin_ui.json` 内容未变不再写盘、配置备份轮转限频 5 分钟，减少
+  无意义的写盘与实时防护顿挫。
+
+**稳定性与性能**
+
+- **360 卡死防护**：主窗口首帧后拉起隐藏的监护进程（`--guard360=<pid>`，3 秒轮询），
+  检测到 360 安全软件（国际版 / 国内版 / 极速版）在本程序之后启动时，写一次性跳过标记、
+  优雅退出（最多等 10 秒，仍在就结束本程序自己的进程）并拉起新实例；设置项
+  `antivirusRestart` 默认关，检测到 360 自动打开并持久化，手动关后本会话不再自动打开。
+  手动重启（`--manual-restart`）不参与，更新后重启用 `update-restart.flag` 识别。
+- **设置 / 编辑页内存治理**：编辑页把格子编辑器、开始菜单选择器、图标选择器等改成
+  **按需加载、关闭即卸载**（图标选择器里 126 格图标网格不再随编辑页常驻）；输入框与
+  下拉框改用不带内嵌菜单 / 图层特效的轻量实现（`AppTextField` / `RinComboBox`）；热键
+  输入框不再加载额外字体；设置窗口关掉 RinUI 导航栏里永远不会显示、却会反复捕获整页的
+  亚克力背景特效；切页、关窗与卸载重对话框后调用 `EmptyWorkingSet` 把空闲工作集页交还
+  系统。编辑页首次打开的峰值内存从 650 MB 级降到 300 MB 级。
+- 设置 / 更新页卡顿：`getRuntimeInfo()` 进程内缓存、WMI 系统版本后台预热、切页过渡
+  667 → 200 ms、启动预热与监听任务错开。
+
+### 本版（1.3.0）修复与清理
+
+- 修复关闭开始菜单对话框时的 `ConfigManager` 判空 `TypeError` 刷屏、6 个组件信号
+  处理器的注入参数警告。
+- 删除未引用的 `antivirus_guard.find_360_processes` 与 `updater.py` 里遗留的
+  `REPAIR_NEXT` 再导出。
+- 文档：`docs/rinui-local-patches.md` 同步为 0.5.0 现状（项目不再使用 RinUI 的
+  TextField / ComboBox，改用项目内轻量替代；NavigationBar 的 AcrylicBrush 由设置窗口关闭）。
+
+### 升级提示
+
+- 从 v1.2.3 覆盖升级：解压 `RinLauncher.zip` 覆盖程序文件即可，`data/` 保留；旧配置的
+  `apps` / `tools` / `keymouse` 与 `kind: usb` 槽位读取时自动迁移 / 丢弃。
+- v1.2.3 的启动台编辑页搜索框与拼音搜索已移除，要按名称找应用请在「开始菜单选取」里搜索。
+- 旧版的 `backup-*` 目录、`restore-backup.ps1` 与 PyInstaller 的 `_internal/` 已不再使用，
+  可在「设置 → 存储」里一次清理。
+- 未签名产物的 SmartScreen 提示：点「更多信息」→「仍要运行」。发布页给出 zip 的
+  SHA-256；更新器的 digest 取自 Release API，信任根是 GitHub 账号本身（见 README
+  「信任与校验」）。
+
 ## 1.2.13-pre（Remielle / 1.3.0 预发布）— 2026-12-17
 
 > **预发布**：这一版加上 360 安全软件卡死防护、OOBE 的更多预先设置与使用指引，

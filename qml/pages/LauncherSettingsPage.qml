@@ -63,17 +63,65 @@ Item {
         }
     }
 
-    SlotEditorDialog {
-        id: slotEditor
-        objectName: "slotEditorDialog"
-        onSaved: launcherSettings.reload()
+    // 对话框按需加载：格子编辑器里还带着图标选择器（上百个图标格子）一类重对象，
+    // 页面一打开就把它们全部实例化会白占几百 MB 内存。关掉之后再卸载，把内存还回去。
+    Loader {
+        id: slotEditorLoader
+        anchors.fill: parent
+        active: false
+        source: "../dialogs/SlotEditorDialog.qml"
+        onLoaded: {
+            item.objectName = "slotEditorDialog"
+            item.saved.connect(launcherSettings.reload)
+            item.accepted.connect(launcherSettings.unloadSlotEditor)
+            item.rejected.connect(launcherSettings.unloadSlotEditor)
+        }
     }
 
-    StartMenuDialog {
-        id: startMenuDialog
-        objectName: "startMenuDialog"
-        targetRow: launcherSettings.rowPanel
-        onAccepted: launcherSettings.reload()
+    Loader {
+        id: startMenuLoader
+        anchors.fill: parent
+        active: false
+        source: "../dialogs/StartMenuDialog.qml"
+        onLoaded: {
+            item.objectName = "startMenuDialog"
+            item.targetRow = launcherSettings.rowPanel
+            item.accepted.connect(launcherSettings.reload)
+            item.accepted.connect(launcherSettings.unloadStartMenu)
+            item.rejected.connect(launcherSettings.unloadStartMenu)
+        }
+    }
+
+    function unloadSlotEditor() {
+        Qt.callLater(function () {
+            slotEditorLoader.active = false
+            trimAfterDialog()
+        })
+    }
+
+    function unloadStartMenu() {
+        Qt.callLater(function () {
+            startMenuLoader.active = false
+            trimAfterDialog()
+        })
+    }
+
+    // 重对话框卸载后把释放出来的工作集页还给系统。
+    function trimAfterDialog() {
+        if (typeof ConfigManager !== "undefined" && ConfigManager) {
+            ConfigManager.trimWorkingSet()
+        }
+    }
+
+    // 对话框还没加载过时 Loader.item 为 null，先 active 再取。
+    function openSlotEditorDialog(row, index, existing) {
+        slotEditorLoader.active = true
+        slotEditorLoader.item.openFor(row, index, existing)
+    }
+
+    function openStartMenu() {
+        startMenuLoader.active = true
+        startMenuLoader.item.open()
     }
 
     // ------------------------------------------------------------------
@@ -100,7 +148,7 @@ Item {
                 text: qsTr("从开始菜单添加")
                 icon.name: "ic_fluent_add_20_regular"
                 highlighted: true
-                onClicked: startMenuDialog.open()
+                onClicked: launcherSettings.openStartMenu()
             }
 
             ToolButton {
@@ -161,7 +209,8 @@ Item {
                         capacity: launcherSettings.panelCapacity
                         emptyHint: qsTr("面板还是空的，加一格就能在小窗上看到。")
                         unit: qsTr("格")
-                        onAddRequested: slotEditor.openFor(launcherSettings.rowPanel, -1, null)
+                        onAddRequested: launcherSettings.openSlotEditor(
+                                            launcherSettings.rowPanel, -1)
                         onEditRequested: launcherSettings.editSlot(launcherSettings.rowPanel, index)
                         onRemoveRequested: launcherSettings.removeSlot(launcherSettings.rowPanel, index)
                         onMoveRequested: launcherSettings.moveSlot(
@@ -186,7 +235,7 @@ Item {
                         label: qsTr("存储位置")
                         labelWidth: 88
 
-                        TextField {
+                        AppTextField {
                             id: storageField
                             objectName: "storagePathField"
                             Layout.fillWidth: true
@@ -246,7 +295,8 @@ Item {
                         slots: launcherSettings.storageSlots
                         emptyHint: qsTr("还没有磁盘入口。")
                         unit: qsTr("个入口")
-                        onAddRequested: slotEditor.openFor(launcherSettings.rowStorage, -1, null)
+                        onAddRequested: launcherSettings.openSlotEditor(
+                                            launcherSettings.rowStorage, -1)
                         onEditRequested: launcherSettings.editSlot(launcherSettings.rowStorage, index)
                         onRemoveRequested: launcherSettings.removeSlot(launcherSettings.rowStorage, index)
                         onMoveRequested: launcherSettings.moveSlot(
@@ -316,12 +366,12 @@ Item {
             return
         }
         if (index < 0) {
-            slotEditor.openFor(row, -1, null)
+            openSlotEditorDialog(row, -1, null)
             return
         }
         var raw = filterRaw(row)[index]
         if (raw) {
-            slotEditor.openFor(row, index, raw)
+            openSlotEditorDialog(row, index, raw)
         }
     }
 

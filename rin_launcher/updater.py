@@ -58,10 +58,9 @@ from rin_launcher.updater_release import (
     release_label,
     version_tuple,
 )
-from rin_launcher.updater_repair import (  # noqa: F401  REPAIR_NEXT 等由这里再导出
+from rin_launcher.updater_repair import (
     MANIFEST_NAME,
     REPAIR_ARCHIVE,
-    REPAIR_NEXT,
     UpdaterRepairMixin,
 )
 from rin_launcher.updater_scripts import install_script, repair_wrapper_script
@@ -333,12 +332,18 @@ class UpdateManager(UpdaterRepairMixin, QObject):
         return self._repair_archive().is_file()
 
     @Property(bool, notify=changed)
+    def installDirWritable(self) -> bool:
+        """安装目录是否可写；便携包放在只读位置时为 False（界面据此提示）。"""
+        return runtime.app_dir_writable()
+
+    @Property(bool, notify=changed)
     def canInstall(self) -> bool:
-        """已下载好、且当前是打包运行，才允许点「安装」。"""
+        """已下载好、当前是打包运行、且安装目录可写，才允许点「安装」。"""
         return (self._state == STATE_READY
                 and bool(runtime.is_frozen())
                 and bool(self._downloaded_version)
-                and self._archive_path(self._downloaded_version).is_file())
+                and self._archive_path(self._downloaded_version).is_file()
+                and runtime.app_dir_writable())
 
     @Property(bool, notify=changed)
     def digestVerified(self) -> bool:
@@ -871,6 +876,9 @@ class UpdateManager(UpdaterRepairMixin, QObject):
             if not archive.is_file() or archive.stat().st_size == 0:
                 self._fail("更新包不存在或为空")
                 return
+            if runtime.is_frozen() and not runtime.app_dir_writable():
+                self._fail("安装目录不可写，请把程序移到用户目录后重试")
+                return
             staging = self._updates_dir() / f"staging-{int(time.time())}"
             with zipfile.ZipFile(archive) as bundle:
                 # 防 Zip Slip：所有条目必须落在 staging 目录内。
@@ -1019,7 +1027,11 @@ class UpdateManager(UpdaterRepairMixin, QObject):
                 + [f"{len(bad)} 个文件损坏"] * bool(bad))
             status = f"安装不完整：{detail}"
             return status, status
-        return f"安装完整（{total} 个文件）", ""
+        status = f"安装完整（{total} 个文件）"
+        if not runtime.app_dir_writable():
+            notice = "安装目录不可写，请把程序移到用户目录后重试"
+            return f"{status}；{notice}", notice
+        return status, ""
 
     def _verify_worker(self) -> None:
         ecoqos.enable_current_thread()

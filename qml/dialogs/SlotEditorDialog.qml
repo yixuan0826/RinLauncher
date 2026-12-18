@@ -43,36 +43,78 @@ AppDialog {
     // 表单里有没保存的改动，点遮罩别把输入丢掉。
     closeOnScrim: false
 
+    // 嵌套对话框按需加载：图标选择器里有上百个图标格子，常驻会让「打开编辑页」
+    // 白占几百 MB 内存；关闭后再卸载，把内存还回去。
     // parent 显式指到弹窗根上：默认内容会被 body 那个 Layout 接管，嵌套弹窗
     // 要铺满整页就不能待在布局里。
-    IconPickerDialog {
-        id: iconPicker
+    Loader {
+        id: iconPickerLoader
         parent: editor
-        onPicked: editor.iconKey = iconKey
+        anchors.fill: parent
+        active: false
+        source: "IconPickerDialog.qml"
+        onLoaded: {
+            item.picked.connect(function (key) { editor.iconKey = key })
+            item.accepted.connect(editor.unloadIconPicker)
+            item.rejected.connect(editor.unloadIconPicker)
+        }
     }
 
     // 风险行为的二次确认。同样是独立顶层窗口，用属性承载。
     property ConfirmDialog riskDialog: ConfirmDialog {}
 
-    StartMenuDialog {
-        id: startMenuPicker
+    Loader {
+        id: startMenuPickerLoader
         objectName: "startMenuPicker"
         parent: editor
-        pickMode: true
-        onPicked: {
-            editor.kind = "action"
-            editor.label = app.name || ""
-            editor.iconKey = app.icon || ""
-            inlineAction.load({
-                "type": app.kind === "uwp" ? "uwp"
-                        : (app.kind === "wsl" ? "cmd" : "file"),
-                "target": app.target || "",
-                "arguments": app.arguments || "",
-                "working_dir": app.working_dir || "",
-                "run_as": "user",
-                "keyboard_steps": []
-            })
+        anchors.fill: parent
+        active: false
+        source: "StartMenuDialog.qml"
+        onLoaded: {
+            item.pickMode = true
+            item.picked.connect(editor.applyPickedApp)
+            item.accepted.connect(editor.unloadStartMenuPicker)
+            item.rejected.connect(editor.unloadStartMenuPicker)
         }
+    }
+
+    function unloadIconPicker() {
+        Qt.callLater(function () { iconPickerLoader.active = false })
+    }
+
+    function unloadStartMenuPicker() {
+        Qt.callLater(function () { startMenuPickerLoader.active = false })
+    }
+
+    function openIconPicker(tabIndex) {
+        iconPickerLoader.active = true
+        var picker = iconPickerLoader.item
+        picker.current = editor.iconKey
+        if (tabIndex >= 0) {
+            picker.openTab(tabIndex)
+        } else {
+            picker.open()
+        }
+    }
+
+    function openStartMenuPicker() {
+        startMenuPickerLoader.active = true
+        startMenuPickerLoader.item.open()
+    }
+
+    function applyPickedApp(app) {
+        editor.kind = "action"
+        editor.label = app.name || ""
+        editor.iconKey = app.icon || ""
+        inlineAction.load({
+            "type": app.kind === "uwp" ? "uwp"
+                    : (app.kind === "wsl" ? "cmd" : "file"),
+            "target": app.target || "",
+            "arguments": app.arguments || "",
+            "working_dir": app.working_dir || "",
+            "run_as": "user",
+            "keyboard_steps": []
+        })
     }
 
     ColumnLayout {
@@ -102,7 +144,7 @@ AppDialog {
                     highlighted: true
                     text: qsTr("从开始菜单导入…")
                     icon.name: "ic_fluent_apps_20_regular"
-                    onClicked: startMenuPicker.open()
+                    onClicked: editor.openStartMenuPicker()
                 }
 
                 // ── 预览 ──
@@ -145,7 +187,7 @@ AppDialog {
                 FormRow {
                     label: qsTr("显示名")
                     description: qsTr("留空就用目标自己的名字")
-                    TextField {
+                    AppTextField {
                         Layout.fillWidth: true
                         Layout.maximumWidth: 320
                         placeholderText: qsTr("（可选）")
@@ -160,18 +202,12 @@ AppDialog {
                     ToolButton {
                         icon.name: "ic_fluent_icons_20_regular"
                         ToolTip.text: qsTr("从图标库中选择")
-                        onClicked: {
-                            iconPicker.current = editor.iconKey
-                            iconPicker.open()
-                        }
+                        onClicked: editor.openIconPicker(-1)
                     }
                     ToolButton {
                         icon.name: "ic_fluent_image_add_20_regular"
                         ToolTip.text: qsTr("从文件获取图标（程序 / 快捷方式 / 图片）")
-                        onClicked: {
-                            iconPicker.current = editor.iconKey
-                            iconPicker.openTab(3)
-                        }
+                        onClicked: editor.openIconPicker(3)
                     }
                     AppIcon {
                         Layout.alignment: Qt.AlignVCenter

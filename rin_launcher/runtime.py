@@ -14,7 +14,9 @@ Nuitka 不会设置 ``sys.frozen``，而是在每个编译过的模块里注入 
 """
 
 import logging
+import os
 import sys
+import tempfile
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -46,6 +48,26 @@ def app_dir() -> Path:
     if is_frozen():
         return Path(sys.executable).resolve().parent
     return bundle_root()
+
+
+def app_dir_writable() -> bool:
+    """安装目录当前是否可写。
+
+    便携包可能被解压到 Program Files、U 盘或受控目录；覆盖安装会失败。
+    这里在目录里落一个探针文件再删掉，让调用方（安装按钮 / 安装前检查）
+    提前给出可操作的提示，而不是拉起脚本失败一次再回滚。
+    """
+    directory = app_dir()
+    try:
+        handle, probe = tempfile.mkstemp(prefix=".rin-write-probe-", dir=directory)
+    except OSError:
+        return False
+    os.close(handle)
+    try:
+        os.unlink(probe)
+    except OSError:
+        logger.debug("无法删除可写性探针 %s", probe, exc_info=True)
+    return True
 
 
 def process_image() -> Path | None:

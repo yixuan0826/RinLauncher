@@ -198,10 +198,17 @@ def main() -> int:
         report["editor"] = window_info(editor.root_window)
         report["screenshots"]["editor"] = grab(editor.root_window, "editor", backdrop)
 
+        # 开始菜单对话框改成按需加载：先让编辑页把 Loader 激活，对象才会出现在树里。
+        editor_page = editor.root_window.findChild(QObject, "launcherSettingsPage")
+        if editor_page is not None:
+            QQmlExpression(editor.engine.rootContext(), editor_page,
+                           "openStartMenu()").evaluate()
+            wait(500)
         dialog = editor.root_window.findChild(QObject, "startMenuDialog")
         report["start_menu_dialog_found"] = dialog is not None
         if dialog is not None:
-            QMetaObject.invokeMethod(dialog, "open")
+            if not bool(dialog.property("visible")):
+                QMetaObject.invokeMethod(dialog, "open")
             wait(800)
             visible = dialog.property("apps") or []
             filtered = dialog.property("visibleApps")

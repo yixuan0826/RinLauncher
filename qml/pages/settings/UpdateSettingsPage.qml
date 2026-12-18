@@ -146,6 +146,17 @@ Item {
                         }
                     }
 
+                    Text {
+                        Layout.fillWidth: true
+                        visible: pageRoot.updater
+                                 && pageRoot.updater.downloadedVersion.length > 0
+                                 && !pageRoot.updater.installDirWritable
+                        wrapMode: Text.Wrap
+                        typography: Typography.Caption
+                        color: Theme.currentTheme.colors.systemCautionColor
+                        text: qsTr("安装目录不可写，请把程序移到用户目录（如桌面或文档）后重试")
+                    }
+
                     ProgressBar {
                         Layout.fillWidth: true
                         visible: pageRoot.page.updateState === "downloading"
