@@ -1,6 +1,5 @@
 import QtQuick 2.15
 import QtQuick.Controls 2.15
-import Qt5Compat.GraphicalEffects
 import RinUI
 
 // 条目 / 分区 / 槽位图标。
@@ -12,8 +11,9 @@ import RinUI
 //   "file:<绝对路径>"              用户自己的图标（导入的 svg/png/ico，或从程序里抽出来的）
 //   ""                            没有图标 → 画一个中性的占位字形
 //
-// 关键点：字体字形与图片**互斥**。之前把 font 名和 source 同时写上去，字形会从
-// 透明底的 SVG 后面透出来，看起来就是两层图标叠在一起。
+// 字体图标直接用 Text + Fluent 图标字体画，不经过 RinUI 的 Icon（那个 QML 类型
+// 首次加载要常驻约 21 MB，而且每个实例都带一张 Image 和一个 ColorOverlay）。
+// 随包单色 SVG 的 ColorOverlay 也只在真的需要时才用 Loader 创建。
 Item {
     id: appIcon
 
@@ -42,6 +42,8 @@ Item {
     // 只有单色的随包图标需要着色；用户自己的图直接原样画。
     readonly property bool usesOverlay: isBundled
 
+    readonly property string glyphKey: hasIcon ? iconKey : placeholder
+
     implicitWidth: iconSize
     implicitHeight: iconSize
 
@@ -54,14 +56,27 @@ Item {
         return "file:///" + text.replace(/^\/+/, "")
     }
 
-    Icon {
+    function glyphChar() {
+        if (glyphKey.length === 1) {
+            return glyphKey
+        }
+        if (typeof Utils === "undefined" || !Utils) {
+            return ""
+        }
+        var code = Utils.fontIconIndex[glyphKey]
+        return code ? String.fromCharCode(code) : ""
+    }
+
+    Text {
         id: glyph
-        anchors.fill: parent
+        anchors.centerIn: parent
         // 只在「没有图片」时画字形：两层同时画就是之前那个图标重叠。
         visible: !appIcon.usesImage
-        name: appIcon.hasIcon ? appIcon.iconKey : appIcon.placeholder
-        size: appIcon.iconSize
+        text: appIcon.glyphChar()
         color: appIcon.tint
+        font.family: Utils.iconFontFamily
+        font.pixelSize: appIcon.iconSize
+        lineHeight: appIcon.iconSize
     }
 
     Image {
@@ -73,15 +88,25 @@ Item {
         smooth: true
         mipmap: true
         fillMode: Image.PreserveAspectFit
-        // 要走覆盖层时不直接画，交给下面的 ColorOverlay（它照样能取到源纹理）。
+        // 要走覆盖层时不直接画，交给下面的 Loader（它照样能取到源纹理）。
         visible: appIcon.usesImage && !appIcon.usesOverlay
     }
 
-    ColorOverlay {
+    // 着色层只在单色随包图标真的加载好之后才创建：字体图标与用户图片都不付这份开销。
+    Loader {
+        id: overlayLoader
         anchors.fill: picture
-        source: picture
-        color: appIcon.tint
-        // 源图没加载出来（用户删了文件之类）时，覆盖层会画成一块纯色方块。
-        visible: appIcon.usesOverlay && picture.status === Image.Ready
+        active: appIcon.usesOverlay && picture.status === Image.Ready
+        source: "AppIconOverlay.qml"
+        onLoaded: {
+            item.tint = Qt.binding(function () { return appIcon.tint })
+            item.source = picture
+            // Loader 已经铺满 picture；loaded item 的父项是 Loader，不能锚到 picture，
+            // 直接给尺寸绑定。
+            item.x = 0
+            item.y = 0
+            item.width = Qt.binding(function () { return picture.width })
+            item.height = Qt.binding(function () { return picture.height })
+        }
     }
 }

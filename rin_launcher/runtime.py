@@ -17,6 +17,7 @@ import logging
 import os
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -50,24 +51,42 @@ def app_dir() -> Path:
     return bundle_root()
 
 
-def app_dir_writable() -> bool:
+_WRITABLE_CACHE: tuple[float, str, bool] | None = None
+_WRITABLE_CACHE_TTL = 30.0
+
+
+def app_dir_writable(*, force: bool = False) -> bool:
     """安装目录当前是否可写。
 
     便携包可能被解压到 Program Files、U 盘或受控目录；覆盖安装会失败。
     这里在目录里落一个探针文件再删掉，让调用方（安装按钮 / 安装前检查）
     提前给出可操作的提示，而不是拉起脚本失败一次再回滚。
+
+    结果缓存几十秒：QML 绑定会在下载进度刷新时反复读这个属性，每次都写删
+    探针文件会触发实时防护扫描。
     """
+    global _WRITABLE_CACHE
     directory = app_dir()
+    key = str(directory)
+    now = time.monotonic()
+    if (not force and _WRITABLE_CACHE is not None
+            and _WRITABLE_CACHE[1] == key
+            and now - _WRITABLE_CACHE[0] < _WRITABLE_CACHE_TTL):
+        return _WRITABLE_CACHE[2]
+    writable = False
     try:
         handle, probe = tempfile.mkstemp(prefix=".rin-write-probe-", dir=directory)
     except OSError:
-        return False
-    os.close(handle)
-    try:
-        os.unlink(probe)
-    except OSError:
-        logger.debug("无法删除可写性探针 %s", probe, exc_info=True)
-    return True
+        writable = False
+    else:
+        os.close(handle)
+        try:
+            os.unlink(probe)
+        except OSError:
+            logger.debug("无法删除可写性探针 %s", probe, exc_info=True)
+        writable = True
+    _WRITABLE_CACHE = (now, key, writable)
+    return writable
 
 
 def process_image() -> Path | None:

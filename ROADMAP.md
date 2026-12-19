@@ -2,12 +2,33 @@
 
 > 复盘于 2026-10-16（v1.0.0 之后）。按「先基建、后功能、再发布级」推进；
 > 已完成的条目直接从清单移除，逐版本历史见 `CHANGELOG.md` 与 git log。
-> 当前开发线：**1.3.0（Remielle）已发布稳定版**（相对 `v1.2.3` 的首个 Nuitka 稳定版）。
-> 发布形态与 1.3.0 的退出标准见本文末「发布级」。
+> 当前开发线：**1.3.1（Remielle）已发布稳定版**（1.3.0 的缺陷与内存治理修复版）。
+> 发布形态见本文末「发布级」。
 
 ## 已完成
 
 只留对后续开发还有约束力的结论，逐版本明细见 `CHANGELOG.md`。
+
+**1.3.1（2026-12-19）**
+
+- [x] 修复 Loader 缺 z 导致设置/编辑页弹窗全透明、点不动（`LauncherSettingsPage` /
+      `SlotEditorDialog` / 颜色选择器 Loader 补 `z: 2000`，`RinToast` 抬到 `3000`）；
+      `verify_ui` 增加真实鼠标点击弹窗取消按钮的验收
+- [x] 内存骤升骤降与切页卡顿治理：删除 `memory.py` / `EmptyWorkingSet` 调用、
+      禁用 `StackView.replace` 420 ms 过渡、个性化颜色选择器懒加载、`AppSpinBox` /
+      `AppSlider` / `AppProgressBar` / `AppCheckBox` / 轻量 `AppIcon`、图标选择器页签懒加载、
+      下载进度信号拆分与可写性探针缓存
+- [x] 设置窗口 `reloadCurrentPage()` 修复（原读不存在的 `navigationView.currentItem`）
+- [x] 更新器：SemVer 预发布比较（pre → 同号正式版）、待安装包 digest 复核、通道切换 busy
+      互斥、安装准备异步化、资产名大小写统一
+- [x] 只读安装目录容错（`shell_tweaks`、`appmodset.conf` 部分覆盖）、恢复模式不跑后台
+      定时器 / 不自动装待更新、`getRuntimeInfo` 去掉同步 WMI PowerShell
+- [x] 隐藏 CLI 提前处理（监护进程不再加载 Qt/RinUI）、360 检测移后台线程、U 盘无设备不启
+      PowerShell、断网 UNC 缓存保留、按键录制停止与 `@Slot()`、清理保护 `repair-next.zip`、
+      启动方式异步、托盘 / 提权 / 日志 / 导出清理修复
+- [x] QML 一批修复：toast severity 类型、关于页行高、OOBE 重开重置 / 主题回滚、主题重复重建、
+      设置页回填 syncing 保护、双击绑定 / 下拉同步 / 多选 / Tab / 确认框回调清理等
+- [x] `verify_ui` / `verify_modes` 验收增强；pytest 417 passed；文档四件套同步 1.3.1
 
 **1.3.0（2026-12-18）**
 

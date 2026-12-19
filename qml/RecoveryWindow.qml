@@ -90,11 +90,17 @@ FluentWindowBase {
         }
     }
 
+    property string appliedThemeMode: ""
+
     function applyThemeSetting() {
         if (typeof ConfigManager === "undefined" || !ConfigManager) {
             return
         }
         var mode = String(ConfigManager.getSettings().theme || "system")
+        if (mode === appliedThemeMode) {
+            return
+        }
+        appliedThemeMode = mode
         Theme.setTheme(mode === "light" ? Theme.mode.Light
                       : mode === "dark" ? Theme.mode.Dark
                       : Theme.mode.Auto)
@@ -274,12 +280,7 @@ FluentWindowBase {
                     Layout.fillWidth: true
                     spacing: 2
 
-                    Text {
-                        typography: Typography.Title
-                        color: Theme.currentTheme.colors.textColor
-                        text: qsTr("恢复模式")
-                    }
-
+                    // 窗口标题栏已经写着「恢复模式」，页内只保留版本与模式摘要。
                     Text {
                         typography: Typography.Caption
                         color: Theme.currentTheme.colors.textSecondaryColor

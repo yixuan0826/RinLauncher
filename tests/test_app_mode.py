@@ -46,7 +46,7 @@ def test_load_effective_merges_data_dir_override(tmp_path):
     data = tmp_path / "data"
     data.mkdir()
     app_mode.update(install, {"recovery": True, "channel": "stable"})
-    app_mode.update(data, {"recovery": False, "channel": "prerelease"})
+    app_mode.update(data, {"recovery": False, "channel": "prerelease"}, partial=True)
 
     values, problems, path = app_mode.load_effective(install, data)
 
@@ -54,6 +54,45 @@ def test_load_effective_merges_data_dir_override(tmp_path):
     assert values["channel"] == "prerelease"
     assert problems == []
     assert path == install / app_mode.CONF_NAME
+
+
+def test_partial_override_keeps_untouched_install_keys(tmp_path):
+    """数据目录覆盖文件只写改过的键，不能把安装目录里的 recovery 冲回默认。"""
+    install = tmp_path / "app"
+    install.mkdir()
+    data = tmp_path / "data"
+    data.mkdir()
+    app_mode.update(install, {"recovery": True, "channel": "prerelease"})
+    app_mode.update(data, {"first-run": False}, partial=True)
+
+    override_text = (data / app_mode.CONF_NAME).read_text(encoding="utf-8")
+    assert app_mode.PARTIAL_MARKER in override_text
+    assert "recovery==" not in override_text
+    assert "channel==" not in override_text
+
+    values, _, _ = app_mode.load_effective(install, data)
+    assert values["first-run"] is False
+    assert values["recovery"] is True
+    assert values["channel"] == "prerelease"
+
+
+def test_legacy_full_override_only_applies_non_default_keys(tmp_path):
+    """旧版覆盖文件带齐整份模板：默认值条目不应冲掉安装目录的设置。"""
+    install = tmp_path / "app"
+    install.mkdir()
+    data = tmp_path / "data"
+    data.mkdir()
+    app_mode.update(install, {"recovery": True, "channel": "prerelease"})
+    # 模拟旧版 update() 从 _TEMPLATE 起写出的整份覆盖文件。
+    (data / app_mode.CONF_NAME).write_text(
+        "first-run==false\nnormal-boot==true\nfailsafe==false\n"
+        "debug==false\nchannel==stable\nrecovery==false\n",
+        encoding="utf-8")
+
+    values, _, _ = app_mode.load_effective(install, data)
+    assert values["first-run"] is False
+    assert values["recovery"] is True
+    assert values["channel"] == "prerelease"
 
 
 def test_load_effective_ignores_missing_override(tmp_path):
@@ -169,12 +208,29 @@ def test_usb_names_parse_powershell_payload(monkeypatch):
         '{"model":"USB DISK","letters":"G:"}]'
     )
     monkeypatch.setattr(drives, "_native_usb_names", lambda: {})
+    monkeypatch.setattr(drives, "_has_removable_drive", lambda: True)
     monkeypatch.setattr(drives, "_run_powershell", lambda *_a, **_k: payload)
     monkeypatch.setattr(drives, "_USB_NAME_CACHE", None)
     names = drives.usb_device_names()
     assert names == {"E:": "TransMemory", "F:": "TransMemory", "G:": "USB DISK"}
     # 第二次走缓存，不再启动 PowerShell。
     assert drives.usb_device_names() == names
+
+
+def test_usb_names_skips_powershell_without_removable_drive(monkeypatch):
+    calls = []
+    monkeypatch.setattr(drives, "_native_usb_names", lambda: {})
+    monkeypatch.setattr(drives, "_has_removable_drive", lambda: False)
+    monkeypatch.setattr(drives, "_run_powershell",
+                        lambda *_a, **_k: calls.append(1) or "")
+    monkeypatch.setattr(drives, "_USB_NAME_CACHE", None)
+
+    assert drives.usb_device_names() == {}
+    assert calls == []
+    # 空结果缓存：短时间内重复调用不会再走原生/CIM 路径。
+    monkeypatch.setattr(drives, "_has_removable_drive",
+                        lambda: (_ for _ in ()).throw(AssertionError("should cache")))
+    assert drives.usb_device_names() == {}
 
 
 def test_appmodset_generated_on_first_run(tmp_path):

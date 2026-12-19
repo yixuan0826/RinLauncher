@@ -63,10 +63,19 @@ def _launch_elevated(target: str, params: str = "", cwd: str = "") -> bool:
     request.lpDirectory = cwd
     request.nShow = 1
 
-    if ctypes.windll.shell32.ShellExecuteExW(ctypes.byref(request)):
+    shell32 = ctypes.WinDLL("shell32", use_last_error=True)
+    if shell32.ShellExecuteExW(ctypes.byref(request)):
+        # SEE_MASK_NOCLOSEPROCESS 会把进程句柄交给我们；只要结果不要进程，
+        # 立刻关掉，避免每次提权泄漏一个句柄。
+        handle = request.hProcess
+        if handle:
+            try:
+                ctypes.WinDLL("kernel32", use_last_error=True).CloseHandle(handle)
+            except Exception:
+                logger.debug("CloseHandle(hProcess) failed", exc_info=True)
         return True
 
-    error = ctypes.GetLastError()
+    error = ctypes.get_last_error()
     if error == _ERROR_CANCELLED:
         logger.info("User declined the UAC prompt")
     else:
@@ -216,7 +225,8 @@ def _startup_command() -> str:
     # 带引号，否则 Windows 会把路径截成第一个空格。
     if runtime.is_frozen():
         return f'"{runtime.launch_target()}"'
-    return _quote([sys.executable, sys.argv[0]])
+    # 源码模式不能用 sys.argv[0]（python -m 下它指向包内 main.py，会走错 bootstrap）。
+    return _quote([sys.executable, "-m", "rin_launcher.main"])
 
 
 def set_run_on_startup(enable: bool, command: str | None = None) -> bool:

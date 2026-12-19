@@ -13,7 +13,6 @@ QML 侧按 key 直取 ``getRuntimeInfo().buildInfo``，字段名是契约，见
 """
 
 import codecs
-import functools
 import json
 import logging
 import platform
@@ -210,12 +209,17 @@ def compose_os_version(
 
 
 def windows_version_string() -> str:
-    """关于页的「系统版本」：Caption 为主，注册表兜底。"""
+    """关于页的「系统版本」。
+
+    只读注册表 + build 号推导，不起 PowerShell/WMI：
+    ``Get-CimInstance`` 在部分机器上会卡十几秒甚至不返回，而关于页是同步
+    reload 的，会把整个设置窗口冻住。``compose_os_version`` 已经会按 build 号
+    把 Win11 机器上仍写着 Windows 10 的 ProductName 纠正过来。
+    """
     if sys.platform != "win32":
         return f"{platform.system()} {platform.release()}".strip()
     values = _registry_values()
     return compose_os_version(
-        caption=_caption(),
         product=str(values.get("ProductName") or ""),
         edition=str(values.get("EditionID") or ""),
         build=str(values.get("CurrentBuildNumber") or ""),
@@ -253,36 +257,6 @@ def _build_suffix(build: str, ubr: str) -> str:
         return ""
     ubr = str(ubr or "").strip()
     return f"(Build {build}.{ubr})" if ubr else f"(Build {build})"
-
-
-@functools.lru_cache(maxsize=1)
-def _caption() -> str:
-    """``Win32_OperatingSystem.Caption``；注册表的 ProductName 在部分机器上是错的。
-
-    PowerShell 默认按系统代码页输出，中文 Caption 会乱码，所以脚本里先把
-    控制台输出编码钉成 UTF-8，再按 UTF-8 解码。查询结果进程内缓存 ——
-    打开关于页不该每次都等一次 CIM 调用。
-    """
-    if sys.platform != "win32":
-        return ""
-    script = (
-        "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; "
-        "(Get-CimInstance Win32_OperatingSystem).Caption"
-    )
-    try:
-        completed = subprocess.run(
-            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
-            capture_output=True,
-            timeout=15,
-            creationflags=_CREATE_NO_WINDOW,
-        )
-    except OSError, subprocess.SubprocessError:
-        logger.debug("WMI caption query failed", exc_info=True)
-        return ""
-    if completed.returncode != 0:
-        logger.debug("WMI caption query exited with %s", completed.returncode)
-        return ""
-    return (completed.stdout or b"").decode("utf-8", errors="replace").strip()
 
 
 def _registry_values() -> dict[str, Any]:

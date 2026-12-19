@@ -68,6 +68,9 @@ Item {
     Loader {
         id: slotEditorLoader
         anchors.fill: parent
+        // 弹窗子树靠 AppDialog 自己的 z 只在本 Loader 内排序；Loader 本身必须
+        // 高过后面的页面内容，否则加载出来的弹窗会被 ColumnLayout 压住。
+        z: 2000
         active: false
         source: "../dialogs/SlotEditorDialog.qml"
         onLoaded: {
@@ -81,6 +84,7 @@ Item {
     Loader {
         id: startMenuLoader
         anchors.fill: parent
+        z: 2000
         active: false
         source: "../dialogs/StartMenuDialog.qml"
         onLoaded: {
@@ -95,22 +99,13 @@ Item {
     function unloadSlotEditor() {
         Qt.callLater(function () {
             slotEditorLoader.active = false
-            trimAfterDialog()
         })
     }
 
     function unloadStartMenu() {
         Qt.callLater(function () {
             startMenuLoader.active = false
-            trimAfterDialog()
         })
-    }
-
-    // 重对话框卸载后把释放出来的工作集页还给系统。
-    function trimAfterDialog() {
-        if (typeof ConfigManager !== "undefined" && ConfigManager) {
-            ConfigManager.trimWorkingSet()
-        }
     }
 
     // 对话框还没加载过时 Loader.item 为 null，先 active 再取。
@@ -341,7 +336,8 @@ Item {
 
     // 输入框只在值真的变了时回填，免得把用户正在敲的内容顶掉。
     function syncStorageField() {
-        if (storageField.text !== storagePath) {
+        // 用户正在输入时不要被后台的 launcherChanged 刷新把半截内容顶掉。
+        if (!storageField.activeFocus && storageField.text !== storagePath) {
             storageField.text = storagePath
         }
     }

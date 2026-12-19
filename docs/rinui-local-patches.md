@@ -111,3 +111,17 @@ Windows 11 的窗口圆角是 8px，DWM 按 8px 裁切窗口；QML 背景画 7px
   （每个 Slider 几条），属控制台噪音，未 fork。
 - **`windowRadius` 7**：保持 7；窗口圆角由 DWM（Win11）/ `SetWindowRgn`（Win10）
   处理，卡片与弹窗共用主题里的 7px。
+
+## 1.3.1 现状补充（2026-12-19）
+
+- **ColorPicker 懒加载**：个性化页不再常驻 `DropDownColorPicker`（它会连带 ColorPicker /
+  Canvas / 多层 OpacityMask，首次进入约 90 MB）；改为点击色块后由 Loader 加载
+  `dialogs/ColorPickerDialog.qml`。弹窗里仍用 RinUI 的 `ColorPicker`，所以打开时
+  `Slider.qml:131` 的上游 TypeError 仍会打印 6 条；`verify_ui.py` 只对这个精确路径做了
+  白名单，别的 QML TypeError 仍算失败。
+- **重控件替代**：设置页的 `SpinBox` / `Slider` / `ProgressBar` / `CheckBox` 已换成
+  `AppSpinBox` / `AppSlider` / `AppProgressBar` / `AppCheckBox`；`AppIcon` 不再实例化
+  RinUI `Icon`（字体图标直接用 `Text` + `Utils.iconFontFamily`），`ColorOverlay` 只在
+  随包单色 SVG 上按需加载。
+- **`EmptyWorkingSet` 已移除**：1.3.0 的切页 / 关窗 `trimWorkingSet()` 在 1.3.1 删除；
+  NavigationBar 的 `AcrylicBrush` 仍按 1.3.0 的做法在设置窗口关闭。

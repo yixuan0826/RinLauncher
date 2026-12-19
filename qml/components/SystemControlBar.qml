@@ -27,7 +27,8 @@ RowLayout {
 
     // context property 在窗口销毁阶段会先变成 null，用带保护的别名承接，
     // 免得引擎析构时刷一屏 “Cannot read property of null”。
-    readonly property var sys: SystemControls
+    readonly property var sys: typeof SystemControls !== "undefined" && SystemControls
+        ? SystemControls : null
     readonly property real volumeValue: sys ? sys.volume : 0
     readonly property bool mutedValue: sys ? sys.muted : false
     readonly property bool wifiAvailableValue: sys ? sys.wifiAvailable : false
@@ -157,7 +158,7 @@ RowLayout {
                 }
             }
 
-            Slider {
+            AppSlider {
                 id: volumeSlider
 
                 Layout.fillWidth: true
@@ -173,7 +174,8 @@ RowLayout {
 
         // 拖动时不要被 3 秒轮询回写，避免手柄来回跳。
         Connections {
-            target: SystemControls
+            target: typeof SystemControls !== "undefined" && SystemControls
+                ? SystemControls : null
 
             function onVolumeChanged() {
                 if (!volumeSlider.pressed) {

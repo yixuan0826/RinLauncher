@@ -70,10 +70,17 @@ AppDialog {
     function toggle(app) {
         var key = dialog.keyOf(app)
         var next = ({})
-        for (var existing in selected) {
-            if (existing !== key) next[existing] = true
+        if (dialog.pickMode) {
+            // 挑选模式只回填一个应用：再点别的就换成它，再点一次取消。
+            if (selected[key] !== true) {
+                next[key] = true
+            }
+        } else {
+            for (var existing in selected) {
+                if (existing !== key) next[existing] = true
+            }
+            if (selected[key] !== true) next[key] = true
         }
-        if (selected[key] !== true) next[key] = true
         selected = next
     }
 
@@ -224,7 +231,7 @@ AppDialog {
                         anchors.rightMargin: 12
                         spacing: 12
 
-                        CheckBox {
+                        AppCheckBox {
                             checked: row.checked
                             onClicked: dialog.toggle(row.app)
                         }
@@ -327,6 +334,7 @@ AppDialog {
         Item { Layout.fillWidth: true }
 
         Button {
+            objectName: "startMenuCancelButton"
             text: qsTr("先别……")
             onClicked: dialog.reject()
         }

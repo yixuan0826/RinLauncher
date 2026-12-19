@@ -320,15 +320,21 @@ def consume_update_restart_marker(config_dir: Path | str) -> bool:
     return _consume_marker(update_marker_path(config_dir))
 
 
-def guard_command(target_pid: int) -> tuple[list[str], str]:
-    """拉起监护进程的命令与工作目录（隐藏的 ``--guard360=<pid>`` 模式）。"""
+def guard_command(target_pid: int,
+                  config_dir: Path | str | None = None) -> tuple[list[str], str]:
+    """拉起监护进程的命令与工作目录（隐藏的 ``--guard360=<pid>`` 模式）。
+
+    传出 ``config_dir`` 是为了让监护进程不必导入 Qt/config_manager 就能找到
+    跳过标记的写入位置（只读安装目录回退到用户目录时也不会写错地方）。
+    """
+    extra = [f"--config-dir={Path(config_dir)}"] if config_dir is not None else []
     if runtime.is_frozen():
         return (
-            [str(runtime.launch_target()), f"--guard360={int(target_pid)}"],
+            [str(runtime.launch_target()), f"--guard360={int(target_pid)}", *extra],
             str(runtime.app_dir()),
         )
     return (
-        [sys.executable, "-m", "rin_launcher.main", f"--guard360={int(target_pid)}"],
+        [sys.executable, "-m", "rin_launcher.main", f"--guard360={int(target_pid)}", *extra],
         str(runtime.bundle_root()),
     )
 

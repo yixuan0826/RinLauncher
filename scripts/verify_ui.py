@@ -11,6 +11,7 @@
 # ruff: noqa: E402
 import ctypes
 import json
+import os
 import sys
 from ctypes import wintypes
 from pathlib import Path
@@ -21,9 +22,11 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 import RinUI  # noqa: F401
-from PySide6.QtCore import QEventLoop, QMetaObject, QObject, Qt, QTimer, QUrl
+from PySide6.QtCore import QEventLoop, QObject, QPoint, QPointF, Qt, QTimer, QUrl
 from PySide6.QtGui import QColor, QImage, QPainter
 from PySide6.QtQml import QQmlComponent, QQmlExpression
+from PySide6.QtQuick import QQuickItem
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from rin_launcher import __version__
@@ -36,6 +39,36 @@ GWL_EXSTYLE = -20
 WS_EX_TOOLWINDOW = 0x00000080
 WS_EX_TOPMOST = 0x00000008
 WS_EX_NOACTIVATE = 0x08000000
+
+#: 引擎告警里出现这些模式说明界面有真实错误（TypeError、绑定循环等）。
+#: 不用 qInstallMessageHandler：Python 回调在 QQmlThread 上抢 GIL 会和主线程互锁。
+_PROBLEM_MARKERS = (
+    "TypeError", "ReferenceError", "SyntaxError", "RangeError",
+    "Cannot read property", "Cannot assign to", "Unable to assign",
+    "Binding loop", "is not defined", "is not a function",
+    "Cannot open", "Attempting to set another interceptor",
+)
+
+
+#: 上游 RinUI 0.5.0 的已知控制台噪音（Slider 构造期读 parent.height），不是本项目的
+#: 错误；docs/rinui-local-patches.md 有记录。其它 TypeError 仍算失败。
+_BENIGN_WARNINGS = (
+    "RinUI/components/BasicInput/Slider.qml:131",
+)
+
+
+def _is_qt_problem(message: str) -> bool:
+    if any(benign in message for benign in _BENIGN_WARNINGS):
+        return False
+    return any(marker in message for marker in _PROBLEM_MARKERS)
+
+
+def _eval_js(window: Any, scope: Any, code: str) -> Any:
+    expression = QQmlExpression(window.engine.rootContext(), scope, code)
+    value = expression.evaluate()
+    if expression.hasError():
+        return None
+    return value[0] if isinstance(value, tuple) else value
 
 
 def wait(milliseconds: int) -> None:
@@ -135,13 +168,57 @@ def pin_to_bottom(window: Any) -> None:
     apply_bottom_layer(window)
 
 
+def note(message: str) -> None:
+    print(f"[verify_ui] {message}", flush=True)
+
+
+def still_visible(item: Any) -> bool:
+    """Loader 卸载后对象已被销毁，这时按「不可见」处理。"""
+    try:
+        return bool(item.property("visible"))
+    except RuntimeError:
+        return False
+
+
+def click_item(window: Any, item_name: str) -> bool:
+    """在指定 objectName 控件中心发真实鼠标点击（走 Qt Quick 的命中/事件投递）。
+
+    比只查 visible 或 item 层级更接近用户：弹窗若被页面内容盖住，点到的是
+    下层控件，弹窗的取消按钮不会响应。
+    """
+    item = window.findChild(QQuickItem, item_name)
+    if item is None or item.width() <= 0 or item.height() <= 0:
+        return False
+    point = item.mapToScene(QPointF(item.width() / 2, item.height() / 2))
+    QTest.mouseClick(window, Qt.LeftButton, Qt.NoModifier,
+                     QPoint(int(round(point.x())), int(round(point.y()))))
+    return True
+
+
+def bind_engine_warnings(engine: Any, report: dict[str, Any]) -> None:
+    """把 QQmlEngine 的 warnings 信号也收进报告（和 Qt message handler 互为补漏）。"""
+    def on_warnings(errors: Any) -> None:
+        report.setdefault("engine_warnings", []).extend(
+            str(error.toString()) for error in errors)
+
+    try:
+        engine.warnings.connect(on_warnings)
+    except Exception:
+        pass
+
+
 def main() -> int:
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)
     launcher = Launcher(app)
     _setup_logging(launcher.config_manager)
-    report: dict[str, Any] = {"version": __version__, "screenshots": {}}
+    report: dict[str, Any] = {
+        "version": __version__, "screenshots": {}, "failures": [],
+    }
+
+    def fail(message: str) -> None:
+        report["failures"].append(message)
 
     # ── 小窗 ──
     if not launcher.create_compact_window():
@@ -149,6 +226,7 @@ def main() -> int:
         (OUTPUT_DIR / "report.json").write_text(
             json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
         return 1
+    bind_engine_warnings(launcher.compact.engine, report)
     launcher.show_compact()
     wait(900)
     compact = launcher.compact.root_window
@@ -224,8 +302,11 @@ def main() -> int:
             Path(key[len("file:"):]).unlink(missing_ok=True)
 
     # ── 编辑窗口 + 开始菜单选择器 ──
-    if launcher.ensure_editor_window():
+    if os.environ.get("VERIFY_UI_SKIP_EDITOR") == "1":
+        note("skip editor section (VERIFY_UI_SKIP_EDITOR=1)")
+    elif launcher.ensure_editor_window():
         editor = launcher.editor
+        bind_engine_warnings(editor.engine, report)
         pin_to_bottom(editor.root_window)
         wait(700)
         report["editor"] = window_info(editor.root_window)
@@ -234,28 +315,34 @@ def main() -> int:
         # 开始菜单对话框改成按需加载：先让编辑页把 Loader 激活，对象才会出现在树里。
         editor_page = editor.root_window.findChild(QObject, "launcherSettingsPage")
         if editor_page is not None:
-            QQmlExpression(editor.engine.rootContext(), editor_page,
-                           "openStartMenu()").evaluate()
-            wait(500)
+            _eval_js(editor, editor_page, "openStartMenu()")
+            wait(700)
+        note("editor shown; testing start menu dialog")
         dialog = editor.root_window.findChild(QObject, "startMenuDialog")
         report["start_menu_dialog_found"] = dialog is not None
-        if dialog is not None:
-            if not bool(dialog.property("visible")):
-                QMetaObject.invokeMethod(dialog, "open")
-            wait(800)
-            visible = dialog.property("apps") or []
+        if dialog is None:
+            fail("startMenuDialog 未创建")
+        else:
+            wait(700)
+            apps = dialog.property("apps") or []
             filtered = dialog.property("visibleApps")
             try:
-                filtered_count = len(filtered.toVariant())
+                filtered_count = (len(filtered.toVariant())
+                                  if hasattr(filtered, "toVariant") else len(filtered))
             except Exception:
                 filtered_count = -1
             app_list = editor.root_window.findChild(QObject, "startMenuAppList")
+            list_count = int(app_list.property("count")) if app_list is not None else -1
             report["start_menu_dialog"] = {
                 "visible": bool(dialog.property("visible")),
-                "apps": len(visible),
+                "apps": len(apps),
                 "filtered": filtered_count,
-                "listCount": app_list.property("count") if app_list is not None else -1,
+                "listCount": list_count,
             }
+            if not report["start_menu_dialog"]["visible"]:
+                fail("startMenuDialog 不可见")
+            if filtered_count != list_count:
+                fail(f"startMenuDialog filtered={filtered_count} 与 listCount={list_count} 不一致")
             report["screenshots"]["start_menu_dialog"] = grab(
                 editor.root_window, "start-menu-dialog", backdrop)
             # 1.2.12 起搜索只剩这里的正则过滤：非法正则按字面量回退并显示提示。
@@ -263,7 +350,7 @@ def main() -> int:
             report["start_menu_search_field"] = search_field is not None
             if search_field is not None:
                 hint = editor.root_window.findChild(QObject, "startMenuSearchHint")
-                total = len(dialog.property("apps") or [])
+                total = len(apps)
                 search_field.setProperty("text", "(")
                 wait(250)
                 app_list = editor.root_window.findChild(QObject, "startMenuAppList")
@@ -277,35 +364,135 @@ def main() -> int:
                 }
                 search_field.setProperty("text", "")
                 wait(200)
-            QMetaObject.invokeMethod(dialog, "reject")
-            wait(150)
+            # 可点击回归：真实点击「先别……」按钮必须关掉弹窗（被页面内容盖住时点不到）。
+            clicked = click_item(editor.root_window, "startMenuCancelButton")
+            wait(500)
+            closed = not still_visible(dialog)
+            report["start_menu_dialog_click"] = {"clicked": clicked, "closed": closed}
+            if not clicked or not closed:
+                fail("startMenuDialog 点不到（取消按钮点击未生效）")
 
+        # 格子编辑器 + 两个嵌套选择器：都要可见，且真实点击取消按钮能关掉。
+        if editor_page is not None:
+            _eval_js(editor, editor_page, "openSlotEditor(0, -1)")
+            wait(600)
+            slot_dialog = editor.root_window.findChild(QObject, "slotEditorDialog")
+            report["slot_editor_dialog_found"] = slot_dialog is not None
+            if slot_dialog is None:
+                fail("slotEditorDialog 未创建")
+            else:
+                report["slot_editor_dialog"] = {
+                    "visible": bool(slot_dialog.property("visible")),
+                }
+                if not report["slot_editor_dialog"]["visible"]:
+                    fail("slotEditorDialog 不可见")
+                report["screenshots"]["slot-editor-dialog"] = grab(
+                    editor.root_window, "slot-editor-dialog", backdrop)
+                clicked = click_item(editor.root_window, "slotEditorCancelButton")
+                wait(500)
+                closed = not still_visible(slot_dialog)
+                report["slot_editor_dialog_click"] = {"clicked": clicked, "closed": closed}
+                if not clicked or not closed:
+                    fail("slotEditorDialog 点不到（取消按钮点击未生效）")
+                wait(250)
+
+                # 重新打开格子编辑器，测两个嵌套选择器。
+                _eval_js(editor, editor_page, "openSlotEditor(0, -1)")
+                wait(600)
+                slot_dialog = editor.root_window.findChild(QObject, "slotEditorDialog")
+                if slot_dialog is None:
+                    fail("slotEditorDialog 第二次未创建")
+                else:
+                    _eval_js(editor, slot_dialog, "openIconPicker(-1)")
+                    wait(600)
+                    icon_dialog = editor.root_window.findChild(QObject, "iconPickerDialog")
+                    report["icon_picker_dialog_found"] = icon_dialog is not None
+                    if icon_dialog is None:
+                        fail("iconPickerDialog 未创建")
+                    else:
+                        report["icon_picker_dialog"] = {
+                            "visible": bool(icon_dialog.property("visible")),
+                        }
+                        if not report["icon_picker_dialog"]["visible"]:
+                            fail("iconPickerDialog 不可见")
+                        # 四个页签逐个切过去（Loader 按需创建），截图留证。
+                        for tab_index in range(4):
+                            _eval_js(editor, icon_dialog,
+                                     f"selectTab({tab_index})")
+                            wait(350)
+                            report["screenshots"][f"icon-picker-tab{tab_index}"] = grab(
+                                editor.root_window, f"icon-picker-tab{tab_index}", backdrop)
+                        clicked = click_item(editor.root_window, "iconPickerCancelButton")
+                        wait(500)
+                        closed = not still_visible(icon_dialog)
+                        report["icon_picker_dialog_click"] = {
+                            "clicked": clicked, "closed": closed}
+                        if not clicked or not closed:
+                            fail("iconPickerDialog 点不到（取消按钮点击未生效）")
+                        wait(250)
+
+                    _eval_js(editor, slot_dialog, "openStartMenuPicker()")
+                    wait(700)
+                    picker = editor.root_window.findChild(QObject, "startMenuPickerDialog")
+                    report["start_menu_picker_dialog_found"] = picker is not None
+                    if picker is None:
+                        fail("startMenuPickerDialog 未创建")
+                    else:
+                        report["start_menu_picker_dialog"] = {
+                            "visible": bool(picker.property("visible")),
+                            "pickMode": bool(picker.property("pickMode")),
+                        }
+                        if not report["start_menu_picker_dialog"]["visible"]:
+                            fail("startMenuPickerDialog 不可见")
+                        clicked = click_item(editor.root_window, "startMenuCancelButton")
+                        wait(500)
+                        closed = not still_visible(picker)
+                        report["start_menu_picker_dialog_click"] = {
+                            "clicked": clicked, "closed": closed}
+                        if not clicked or not closed:
+                            fail("startMenuPickerDialog 点不到（取消按钮点击未生效）")
+                        wait(250)
+                    _eval_js(editor, slot_dialog, "reject()")
+                    wait(350)
+
+        note("editor dialog tests done; hiding editor")
         editor.root_window.hide()
     else:
         report["editor_error"] = True
+        fail("编辑窗口创建失败")
 
     # ── 设置窗口 ──
+    note("editor window tests done; creating settings window")
     if launcher.ensure_settings_window():
         settings = launcher.settings
+        note("settings window created")
+        bind_engine_warnings(settings.engine, report)
         pin_to_bottom(settings.root_window)
         wait(800)
+        note("settings window shown")
         report["settings"] = window_info(settings.root_window)
         report["screenshots"]["settings"] = grab(
             settings.root_window, "settings", backdrop)
 
-        # 更新页：真拉一次 Release 列表，确认能拿到版本、下拉有内容。
+        # 更新页：走公开的 checkForUpdates() 并等后台线程跑完，别在 GUI 线程直接调私有方法。
         updater = launcher.update_manager
         try:
-            updater._check_worker()
+            updater.checkForUpdates()
+            for _ in range(80):
+                wait(150)
+                if not bool(updater.busy):
+                    break
         except Exception as exc:  # 断网时不该把整个验收带崩
             report["update_error"] = str(exc)
-        wait(400)
+        wait(300)
+        note("update check settled")
         report["update"] = {
             "labels": list(updater.releaseLabels),
             "selected": updater.selectedRelease.get("version", ""),
             "state": updater.state,
             "message": updater.message,
             "lastError": updater.lastError,
+            "skipped": not list(updater.releaseLabels),
         }
 
         page = settings.root_window.findChild(QObject, "settingsPage")
@@ -326,15 +513,48 @@ def main() -> int:
             stalled: list[str] = []
             for index, section in enumerate(names):
                 name = f"settings-{section}"
+                note(f"switch -> {name}")
                 page.setProperty("currentIndex", index)
+                note(f"  setProperty done for {name}")
                 if not wait_for_page(settings, targets[index],
                                      targets[index].removesuffix(".qml")):
                     stalled.append(name)
+                note(f"  page ready for {name}")
                 # 页面到位之后再给一帧，让布局与图片解码落定。
                 wait(350)
+                note(f"  grabbing {name}")
                 report["screenshots"][name] = grab(
                     settings.root_window, name, backdrop)
+                if section == "personalization":
+                    # 颜色选择器是懒加载弹窗：点开色块按钮必须出现，且取消按钮可点。
+                    clicked = click_item(settings.root_window, "accentPicker")
+                    wait(800)
+                    color_dialog = settings.root_window.findChild(
+                        QObject, "colorPickerDialog")
+                    color_visible = bool(color_dialog is not None
+                                         and still_visible(color_dialog))
+                    report["color_picker_dialog"] = {
+                        "opened": color_visible,
+                    }
+                    if not clicked or not color_visible:
+                        fail("颜色选择器弹窗没有打开")
+                    else:
+                        report["screenshots"]["color-picker-dialog"] = grab(
+                            settings.root_window, "color-picker-dialog", backdrop)
+                        cancel_clicked = click_item(
+                            settings.root_window, "colorPickerCancelButton")
+                        wait(500)
+                        closed = not still_visible(color_dialog)
+                        report["color_picker_dialog"].update({
+                            "clicked": cancel_clicked, "closed": closed,
+                        })
+                        if not cancel_clicked or not closed:
+                            fail("颜色选择器弹窗点不到（取消按钮点击未生效）")
+                note(f"  done {name}")
             report["settings_page_stalled"] = stalled
+            if stalled:
+                fail("设置页切页超时: " + ", ".join(stalled))
+            note("settings pages captured")
             page.setProperty("currentIndex", 0)
             wait(600)
 
@@ -347,6 +567,7 @@ def main() -> int:
         if risk_component.isError():
             report["risk_dialog_error"] = [
                 error.toString() for error in risk_component.errors()]
+            fail("RiskConfirmDialog 编译失败")
         else:
             risk = risk_component.create()
             if risk is not None:
@@ -358,6 +579,8 @@ def main() -> int:
                 report["screenshots"]["risk-dialog"] = grab(
                     risk, "risk-dialog", backdrop)
                 risk.deleteLater()
+            else:
+                fail("RiskConfirmDialog 实例化失败")
 
         # 最小尺寸 900×620 下再抓一次更新页：AGENTS.md 5.3 要求最后一张卡片
         # 能滚到、不被底边裁切，而更新页是全套设置里最长的一页。
@@ -374,10 +597,13 @@ def main() -> int:
         settings.root_window.hide()
     else:
         report["settings_error"] = True
+        fail("设置窗口创建失败")
 
     # ── 恢复模式窗口 ──
+    note("settings window tests done; creating recovery window")
     if launcher.create_recovery_window():
         recovery = launcher.recovery
+        bind_engine_warnings(recovery.engine, report)
         pin_to_bottom(recovery.root_window)
         wait(700)
         report["recovery"] = {
@@ -389,7 +615,9 @@ def main() -> int:
         recovery.root_window.hide()
     else:
         report["recovery_error"] = True
+        fail("恢复窗口创建失败")
 
+    note("all windows done; running action exec")
     # ── 动作执行（不弹窗的安全命令） ──
     report["action_exec"] = launcher.config_manager.action_executor.execute({
         "type": "file",
@@ -399,6 +627,11 @@ def main() -> int:
         "run_as": "user",
     })
 
+    # 汇总 QML 引擎告警：TypeError、绑定循环等运行期错误都算失败。
+    engine_warnings = report.get("engine_warnings", [])
+    problems = [warning for warning in engine_warnings if _is_qt_problem(warning)]
+    report["qt_problems"] = problems[:50]
+    report["ok"] = not report["failures"] and not problems
     (OUTPUT_DIR / "report.json").write_text(
         json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps(report, ensure_ascii=False, indent=2))
@@ -408,9 +641,7 @@ def main() -> int:
     sys.stdout.flush()
     # RinUI 的浅色/深色监听线程在解释器退出时偶尔来不及收尾，直接结束进程
     # 避免 “QThread: Destroyed while thread is still running” 把退出码带成 1。
-    import os
-
-    os._exit(0)
+    os._exit(0 if report["ok"] else 1)
 
 
 if __name__ == "__main__":

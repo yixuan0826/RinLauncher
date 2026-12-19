@@ -20,9 +20,12 @@ import threading
 import time
 from typing import Any
 
-from PySide6.QtCore import Property, QObject, Signal
+from PySide6.QtCore import Property, QObject, Signal, Slot
 
 logger = logging.getLogger(__name__)
+
+#: 录制事件最多保留多少条（约几千次按键）；到顶后丢弃最旧的，避免忘了停录时无限增长。
+_MAX_RAW_EVENTS = 2000
 
 # pynput 的按键名 → 执行端认识的规范写法（执行端查找不区分大小写）。
 # 映射不到的按键保留原名：显示看得懂即可，回放走录制到的虚拟键码。
@@ -139,6 +142,7 @@ class KeyRecorder(QObject):
         self._listener: Any = None
         self._raw: list[dict[str, Any]] = []
         self._last_time: float | None = None
+        # 录制中的原始事件上限：忘了关录制时不能无限增长。
         self._lock = threading.Lock()
         try:
             from pynput import keyboard  # noqa: F401
@@ -157,6 +161,7 @@ class KeyRecorder(QObject):
     #: 录制功能是否可用（装没装 pynput），QML 用它决定按钮的可用性。
     available = Property(bool, _get_available, constant=True)
 
+    @Slot()
     def start(self) -> None:
         """开始录制；正在录制时先停掉上一轮，步骤列表从头来过。"""
         if not self._available:
@@ -179,6 +184,7 @@ class KeyRecorder(QObject):
         self.stepsChanged.emit([])
         self.recordingChanged.emit(True)
 
+    @Slot()
     def stop(self) -> None:
         """结束录制；最后把完整结果再发一次。"""
         listener, self._listener = self._listener, None
@@ -209,6 +215,9 @@ class KeyRecorder(QObject):
             gap = 0.0 if self._last_time is None else max(0.0, now - self._last_time)
             self._last_time = now
             self._raw.append({"down": down, "name": name, "vk": vk, "gap": gap})
+            if len(self._raw) > _MAX_RAW_EVENTS:
+                # 只保留最近的一段事件；录制本来也不该无限长。
+                del self._raw[:-_MAX_RAW_EVENTS]
             steps = _build_steps(list(self._raw))
         self.stepsChanged.emit(steps)
 

@@ -157,7 +157,7 @@ Item {
                         text: qsTr("安装目录不可写，请把程序移到用户目录（如桌面或文档）后重试")
                     }
 
-                    ProgressBar {
+                    AppProgressBar {
                         Layout.fillWidth: true
                         visible: pageRoot.page.updateState === "downloading"
                         value: pageRoot.page.updateProgress
@@ -439,7 +439,7 @@ Item {
                                     font.family: block.kind === "code"
                                         ? "Consolas" : Utils.fontFamily
                                     font.pixelSize: block.size
-                                    font.bold: block.kind === "heading"
+                                    font.weight: block.kind === "heading" ? 630 : 400
                                     font.italic: block.kind === "quote"
                                     color: block.kind === "quote"
                                         ? Theme.currentTheme.colors.textSecondaryColor
@@ -482,6 +482,7 @@ Item {
                         onActivated: function (index) {
                             if (pageRoot.updater) {
                                 pageRoot.updater.selectRollback(index)
+                                rollbackCombo.currentIndex = index
                             }
                         }
                     }
@@ -541,6 +542,16 @@ Item {
                             : qsTr("选择旧版本后显示说明")
                     }
                 }
+            }
+        }
+    }
+
+    // 用户选过回滚版本后 currentIndex 的声明式绑定可能被写掉；数据变化时显式回写。
+    Connections {
+        target: pageRoot.updater
+        function onChanged() {
+            if (pageRoot.updater) {
+                rollbackCombo.currentIndex = pageRoot.updater.rollbackIndex
             }
         }
     }

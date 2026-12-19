@@ -16,8 +16,6 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from rin_launcher import runtime
-
 logger = logging.getLogger(__name__)
 
 
@@ -41,16 +39,22 @@ _BLANK_ICO = bytes([
 
 
 def _data_dir(fallback: Path) -> Path:
-    if runtime.is_frozen():
-        return runtime.app_dir() / "data"
+    # 调用方传进来的就是本次真正在用的数据目录（冻结包可写时是 exe 同级 data/，
+    # 安装目录只读时会回退到 %APPDATA%\\RinLauncher）。不能再按 is_frozen()
+    # 硬拼 app_dir()/data —— 只读目录里 mkdir / 写图标会直接抛 OSError。
     return Path(fallback)
 
 
-def _blank_icon(data_dir: Path) -> Path:
-    data_dir.mkdir(parents=True, exist_ok=True)
+def _blank_icon(data_dir: Path) -> Path | None:
+    """把空白 ICO 写进数据目录；目录不可写时返回 None（不抛异常）。"""
     target = data_dir / "shortcut-arrow-blank.ico"
-    if not target.is_file() or target.read_bytes() != _BLANK_ICO:
-        target.write_bytes(_BLANK_ICO)
+    try:
+        data_dir.mkdir(parents=True, exist_ok=True)
+        if not target.is_file() or target.read_bytes() != _BLANK_ICO:
+            target.write_bytes(_BLANK_ICO)
+    except OSError:
+        logger.debug("无法写入快捷方式空白图标：%s", target, exc_info=True)
+        return None
     return target
 
 
@@ -103,6 +107,9 @@ def set_hidden(hidden: bool, *, data_dir: Path) -> dict[str, Any]:
         except OSError:
             logger.debug("无法写入箭头备份", exc_info=True)
         icon = _blank_icon(base)
+        if icon is None:
+            return {"ok": False, "changed": False,
+                    "message": "无法把快捷方式空白图标写入数据目录"}
         try:
             with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, _SHELL_ICONS,
                                     0, winreg.KEY_SET_VALUE) as key:

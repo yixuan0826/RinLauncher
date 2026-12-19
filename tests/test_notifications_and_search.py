@@ -136,6 +136,21 @@ def test_clean_temp_files_removes_update_residue(qapp, tmp_path):
     assert list(updates.iterdir()) == []
 
 
+def test_clean_temp_files_keeps_update_state(qapp, tmp_path):
+    """updates/ 里的修复包源与待安装状态不能被「清理临时文件」删掉。"""
+    updates = tmp_path / "updates"
+    updates.mkdir()
+    protected = ["repair-next.zip", "pending-install.json", "update-in-progress.json"]
+    for name in protected:
+        (updates / name).write_bytes(b"keep")
+    (updates / "staging-old").mkdir()
+
+    manager = _manager(tmp_path)
+    result = manager.cleanTempFiles()
+    assert result["removed"] == 1
+    assert sorted(path.name for path in updates.iterdir()) == sorted(protected)
+
+
 def test_reset_app_settings_keeps_launcher(qapp, tmp_path):
     manager = _manager(tmp_path)
     manager.updateSettings({"theme": "dark", "tileSize": "large"})

@@ -146,6 +146,30 @@ class DailyFileHandler(logging.Handler):
         super().close()
 
 
+_BOOTSTRAP_LIMIT = 500
+_bootstrap_records: list[logging.LogRecord] = []
+
+
+class _BootstrapHandler(logging.Handler):
+    """setup() 之前的临时缓冲：ConfigManager 读配置阶段的警告不能丢。"""
+
+    def emit(self, record: logging.LogRecord) -> None:
+        if len(_bootstrap_records) < _BOOTSTRAP_LIMIT:
+            _bootstrap_records.append(record)
+
+
+_bootstrap_handler = _BootstrapHandler()
+
+
+def install_bootstrap() -> None:
+    """在导入 Qt / 读配置之前挂一个内存日志缓冲（可重复调用）。"""
+    root = logging.getLogger()
+    if _bootstrap_handler not in root.handlers:
+        root.addHandler(_bootstrap_handler)
+    if root.level == logging.NOTSET or root.level > logging.INFO:
+        root.setLevel(logging.INFO)
+
+
 def setup(config_dir: Path | str, level: str = "INFO", *, console: bool = True) -> Path:
     """初始化根 logger，返回今天的日志文件路径。"""
     directory = log_dir(config_dir)
@@ -153,6 +177,13 @@ def setup(config_dir: Path | str, level: str = "INFO", *, console: bool = True) 
     file_handler = DailyFileHandler(directory)
     formatter = logging.Formatter(LOG_FORMAT)
     file_handler.setFormatter(formatter)
+    # 先把 setup 之前缓冲的日志写进文件（顺序早于本次启动 banner）。
+    for record in _bootstrap_records:
+        try:
+            file_handler.handle(record)
+        except Exception:
+            pass
+    _bootstrap_records.clear()
 
     handlers: list[logging.Handler] = [file_handler, _LevelCounter()]
     if console and sys.stdout is not None:
@@ -200,4 +231,18 @@ def export(config_dir: Path | str, days: int = KEEP_DAYS) -> Path | None:
     except OSError:
         logging.getLogger(__name__).exception("导出日志失败: %s", target)
         return None
+    # 导出包不再无限累积：只保留最近 3 份。
+    directory = Path(config_dir)
+    old = []
+    for path in directory.glob("RinLauncher-logs-*.zip"):
+        try:
+            old.append((path.stat().st_mtime, path))
+        except OSError:
+            continue
+    old.sort(key=lambda row: row[0], reverse=True)
+    for _mtime, path in old[3:]:
+        try:
+            path.unlink()
+        except OSError:
+            logging.getLogger(__name__).debug("无法清理旧日志包 %s", path, exc_info=True)
     return target

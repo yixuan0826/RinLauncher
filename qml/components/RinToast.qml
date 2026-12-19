@@ -21,7 +21,8 @@ Item {
     height: toastFrame.implicitHeight
     opacity: 0
     visible: opacity > 0
-    z: 2000
+    // 高于页面弹窗（AppDialog / Loader 的 2000），提示不能被遮罩盖住。
+    z: 3000
 
     function show(text, level) {
         root.message = String(text || "")

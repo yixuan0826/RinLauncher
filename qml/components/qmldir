@@ -1,5 +1,11 @@
 AboutSection 1.0 AboutSection.qml
+AppCheckBox 1.0 AppCheckBox.qml
 AppIcon 1.0 AppIcon.qml
+AppIconOverlay 1.0 AppIconOverlay.qml
+AppProgressBar 1.0 AppProgressBar.qml
+AppSlider 1.0 AppSlider.qml
+AppSpinBox 1.0 AppSpinBox.qml
+ColorSwatch 1.0 ColorSwatch.qml
 ActionForm 1.0 ActionForm.qml
 BuildInfoSection 1.0 BuildInfoSection.qml
 CompactPanel 1.0 CompactPanel.qml

@@ -18,6 +18,26 @@ def test_app_dir_writable_false_for_missing_dir(monkeypatch, tmp_path):
     assert runtime.app_dir_writable() is False
 
 
+def test_app_dir_writable_is_cached(monkeypatch, tmp_path):
+    """绑定每帧刷进度时不能反复写删探针文件；force=True 才重新探测。"""
+    calls = []
+    real_mkstemp = runtime.tempfile.mkstemp
+
+    def counting_mkstemp(*args, **kwargs):
+        calls.append(1)
+        return real_mkstemp(*args, **kwargs)
+
+    monkeypatch.setattr(runtime, "app_dir", lambda: tmp_path)
+    monkeypatch.setattr(runtime.tempfile, "mkstemp", counting_mkstemp)
+    monkeypatch.setattr(runtime, "_WRITABLE_CACHE", None)
+
+    assert runtime.app_dir_writable() is True
+    assert runtime.app_dir_writable() is True
+    assert len(calls) == 1
+    assert runtime.app_dir_writable(force=True) is True
+    assert len(calls) == 2
+
+
 def test_canInstall_requires_writable_install_dir(qapp, tmp_path, monkeypatch):
     manager = cm.ConfigManager(config_dir=tmp_path / "data")
     updater = UpdateManager(manager)

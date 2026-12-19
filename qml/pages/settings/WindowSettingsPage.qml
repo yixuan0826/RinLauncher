@@ -53,7 +53,7 @@ Item {
                 FormRow {
                     label: qsTr("启动台缩放")
                     description: qsTr("整块界面一起缩放，含格子、字号、窗口尺寸与圆角（80% – 140%）")
-                    SpinBox {
+                    AppSpinBox {
                         id: scaleBox
                         Layout.preferredWidth: 160
                         enabled: !systemScaleSwitch.checked
@@ -93,7 +93,7 @@ Item {
                 FormRow {
                     label: qsTr("X 轴偏移")
                     description: qsTr("像素；正数向右")
-                    SpinBox {
+                    AppSpinBox {
                         id: offsetXBox
                         Layout.preferredWidth: 160
                         from: -2000
@@ -109,7 +109,7 @@ Item {
                 FormRow {
                     label: qsTr("Y 轴偏移")
                     description: qsTr("像素；正数向下")
-                    SpinBox {
+                    AppSpinBox {
                         id: offsetYBox
                         Layout.preferredWidth: 160
                         from: -2000

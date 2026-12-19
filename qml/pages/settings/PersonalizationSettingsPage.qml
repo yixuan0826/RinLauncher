@@ -52,6 +52,20 @@ Item {
         }
     }
 
+    // 颜色选择器按需加载：不点开颜色按钮就不实例化 RinUI ColorPicker。
+    Loader {
+        id: accentPickerLoader
+        active: false
+        // 与其它页面内弹窗一样：Loader 自身必须高过后面的 Flickable。
+        z: 2000
+        source: "../../dialogs/ColorPickerDialog.qml"
+        onLoaded: {
+            item.colorEdited.connect(pageRoot.onAccentEdited)
+            item.accepted.connect(pageRoot.closeAccentPicker)
+            item.rejected.connect(pageRoot.closeAccentPicker)
+        }
+    }
+
     Flickable {
         id: flick
         anchors.fill: parent
@@ -106,54 +120,15 @@ Item {
                     RowLayout {
                         spacing: 8
 
-                        DropDownColorPicker {
+                        // 只画色块与十六进制文本；RinUI 的 ColorPicker 很重，点击后
+                        // 由下面的 Loader 按需加载弹窗（见 dialogs/ColorPickerDialog.qml）。
+                        ColorSwatch {
                             id: accentPicker
                             objectName: "accentPicker"
                             Layout.preferredWidth: 150
                             enabled: !followAccentSwitch.checked
-                            // RinUI 的 DropDownColorPicker 把预览色委托给
-                            // Flyout 里的 ColorPicker；Flyout 是懒创建的，
-                            // 首次打开前那个颜色永远是默认红。这里用自己
-                            // 的 contentItem 画真实颜色，避免「跟随系统」
-                            // 显示成红色色块。
-                            contentItem: Row {
-                                anchors.centerIn: parent
-                                spacing: 8
-
-                                Rectangle {
-                                    objectName: "accentSwatch"
-                                    width: 32
-                                    height: 22
-                                    radius: Theme.currentTheme.appearance.smallRadius
-                                    color: pageRoot.displayAccent()
-                                    border.width: 1
-                                    border.color: Theme.currentTheme.colors.dividerBorderColor
-                                }
-
-                                Text {
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    text: String(pageRoot.displayAccent()).toUpperCase()
-                                    color: Theme.currentTheme.colors.textColor
-                                    font.pixelSize: 12
-                                }
-                            }
-                            onClicked: {
-                                // Flyout 打开后 ColorPicker 才实例化；延后一拍
-                                // 回填，避免它带着默认红出现在用户面前。
-                                pageRoot.accentReady = false
-                                pageRoot.accentUserEditing = false
-                                Qt.callLater(function () {
-                                    accentPicker.color = pageRoot.displayAccent()
-                                    pageRoot.accentReady = true
-                                    pageRoot.accentUserEditing = true
-                                })
-                            }
-                            onColorChanged: {
-                                if (!pageRoot.accentReady || !pageRoot.accentUserEditing) return
-                                if (!pageRoot.page || pageRoot.page.syncing) return
-                                pageRoot.page.apply("accentColor", color.toString())
-                                pageRoot.page.apply("accentColorMode", "custom")
-                            }
+                            color: "#0078d4"
+                            onClicked: pageRoot.openAccentPicker()
                         }
 
                         Button {
@@ -266,7 +241,7 @@ Item {
                     description: pageRoot.win11
                         ? qsTr("%1%（越大越透）").arg(Math.round(compactSlider.value))
                         : qsTr("Windows 10 上不可用")
-                    Slider {
+                    AppSlider {
                         id: compactSlider
                         Layout.preferredWidth: 240
                         enabled: pageRoot.win11
@@ -286,7 +261,7 @@ Item {
                     description: pageRoot.win11
                         ? qsTr("%1%（越大越透）").arg(Math.round(miniSlider.value))
                         : qsTr("Windows 10 上不可用")
-                    Slider {
+                    AppSlider {
                         id: miniSlider
                         Layout.preferredWidth: 240
                         enabled: pageRoot.win11
@@ -301,6 +276,36 @@ Item {
                 }
             }
         }
+    }
+
+    function openAccentPicker() {
+        if (!accentPickerLoader.item) {
+            accentPickerLoader.active = true
+        }
+        pageRoot.accentReady = false
+        pageRoot.accentUserEditing = false
+        accentPickerLoader.item.openWith(pageRoot.displayAccent())
+        pageRoot.accentReady = true
+        pageRoot.accentUserEditing = true
+    }
+
+    // 弹窗里拖动取色时实时回写；和原来 DropDownColorPicker 的 onColorChanged 一致。
+    function onAccentEdited(value) {
+        if (!pageRoot.accentReady || !pageRoot.accentUserEditing) return
+        accentPicker.color = value
+        if (!pageRoot.page || pageRoot.page.syncing) return
+        pageRoot.page.apply("accentColor", value.toString())
+        pageRoot.page.apply("accentColorMode", "custom")
+    }
+
+    function closeAccentPicker() {
+        pageRoot.accentUserEditing = false
+        pageRoot.accentReady = false
+        Qt.callLater(function () {
+            accentPickerLoader.active = false
+            accentPicker.color = pageRoot.displayAccent()
+            pageRoot.accentReady = true
+        })
     }
 
     function applyAccent(value) {
@@ -342,8 +347,7 @@ Item {
             ? Number(model.compactTransparency) : 82
         miniSlider.value = model.miniTransparency !== undefined
             ? Number(model.miniTransparency) : 30
-        // DropDownColorPicker 在自己的 Component.onCompleted 里还会把颜色
-        // 重置成默认红；延后一拍再回填，才能让「跟随系统」显示真实系统色。
+        // 首帧后把颜色补成 displayAccent()，保证「跟随系统」显示真实系统色。
         Qt.callLater(function () {
             accentPicker.color = pageRoot.displayAccent()
             pageRoot.accentReady = true

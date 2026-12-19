@@ -46,9 +46,13 @@ _refresh_lock = threading.Lock()
 
 
 def _schtasks(args: list[str]) -> subprocess.CompletedProcess[bytes]:
-    return subprocess.run(
-        ["schtasks", *args],
-        capture_output=True, check=False, creationflags=_NO_WINDOW)
+    try:
+        return subprocess.run(
+            ["schtasks", *args],
+            capture_output=True, check=False, creationflags=_NO_WINDOW, timeout=15)
+    except subprocess.TimeoutExpired:
+        logger.warning("schtasks 超时: %s", " ".join(args))
+        return subprocess.CompletedProcess(["schtasks", *args], 1, b"", b"timeout")
 
 
 def _decode_output(data: bytes) -> str:

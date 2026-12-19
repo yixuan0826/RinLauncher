@@ -236,12 +236,18 @@ class LauncherMixin:
 
     @Slot(result="QVariantMap")
     def refreshStorageInfo(self) -> dict[str, Any]:
-        """丢掉缓存重新读一次（磁盘挂载/卸载后手动刷新用）。"""
+        """丢掉缓存重新读一次（磁盘挂载/卸载后手动刷新用）。
+
+        小窗可见时每 2.5 秒调一次：本地路径缓存可以失效（U 盘刚插上要立刻出现），
+        但断网 / 不可达网络路径的 60 秒负缓存必须保留，否则死 UNC 路径会每 2.5 秒
+        在 GUI 线程重新做一次 SMB 超时。
+        """
         self._storage_cache = None
         self._removable_cache = None
-        # 槽位路径的 exists()/容量也一起刷新，U 盘刚插上时能立刻出现。
-        self._path_cache.clear()
-        self._unreachable_network_paths.clear()
+        self._path_cache = {
+            key: value for key, value in self._path_cache.items()
+            if self._is_network_path(Path(key))
+        }
         return self.getStorageInfo()
 
     def _storagePath(self) -> Path:
@@ -491,11 +497,19 @@ class LauncherMixin:
         position = slots.index(target)
         peers = [i for i, s in enumerate(slots) if s["row"] == row]
         order = peers.index(position)
-        target_order = order + delta
-        if not 0 <= target_order < len(peers):
+        step = 1 if delta > 0 else -1
+        other = -1
+        target_order = order + step
+        # 跳过解析不出来的坏槽位：界面上它们不显示，和它们交换等于没动。
+        while 0 <= target_order < len(peers):
+            candidate = peers[target_order]
+            if self._resolve_slot(slots[candidate]) is not None:
+                other = candidate
+                break
+            target_order += step
+        if other < 0:
             return False
         # 和同行的另一格交换位置，行内顺序就是列表顺序。
-        other = peers[target_order]
         slots[position], slots[other] = slots[other], slots[position]
         return self.save(changed="launcher")
 

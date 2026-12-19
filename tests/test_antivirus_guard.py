@@ -94,6 +94,16 @@ def test_guard_command_source(monkeypatch, tmp_path):
     assert cwd == str(tmp_path)
 
 
+def test_guard_command_passes_config_dir(monkeypatch, tmp_path):
+    monkeypatch.setattr(guard.runtime, "is_frozen", lambda: True)
+    monkeypatch.setattr(guard.runtime, "launch_target", lambda: tmp_path / "RinLauncher.exe")
+    monkeypatch.setattr(guard.runtime, "app_dir", lambda: tmp_path)
+
+    command, _ = guard.guard_command(4321, tmp_path / "data")
+
+    assert command[-1] == f"--config-dir={tmp_path / 'data'}"
+
+
 # ── 监护循环 ──────────────────────────────────────────────────────
 
 def _patch_guard(monkeypatch):

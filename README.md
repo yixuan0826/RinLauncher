@@ -4,8 +4,9 @@
 > 自启动等功能会接触系统，请自行评估风险后使用。
 
 基于 **RinUI（PySide6 + QML）** 的 Windows 桌面启动台：常驻右下角的小窗负责「点一下
-即可」，编辑与设置各自独立成窗。当前 **1.3.0**（**Remielle**）：相对 `v1.2.3` 的首个 Nuitka
-稳定版（Python 3.15 / RinUI 0.5.0 / PySide6 6.12），变更见 [CHANGELOG.md](CHANGELOG.md)。
+即可」，编辑与设置各自独立成窗。当前 **1.3.1**（**Remielle**）：1.3.0 稳定线的缺陷与
+内存治理修复版（Python 3.15 / RinUI 0.5.0 / PySide6 6.12），变更见
+[CHANGELOG.md](CHANGELOG.md)。
 
 ## 功能
 
@@ -123,7 +124,11 @@ tests scripts`、`pytest -q`；真机 UI 抓图用 `python scripts/verify_ui.py`
 
 ## 版本记录
 
-- **1.3.0**（2026-12-18）：当前版本。相对 `v1.2.3` 的首个 Nuitka 稳定版，汇总
+- **1.3.1**（2026-12-19）：当前版本。修复设置/编辑页弹窗被页面内容盖住点不到、移除
+  UI 线程 `EmptyWorkingSet` 导致的切页内存骤升骤降与卡顿、更新版本比较与只读目录
+  容错、360 监护进程轻量化、设置页重控件瘦身与一批健壮性修复，完整条目见
+  [CHANGELOG.md](CHANGELOG.md)。
+- **1.3.0**（2026-12-18）：相对 `v1.2.3` 的首个 Nuitka 稳定版，汇总
   `1.2.4-pre` ～ `1.2.13-pre` 与 1.3.0 收尾，完整条目见 [CHANGELOG.md](CHANGELOG.md)。
 - **1.2.3**（2026-11-18）：PyInstaller 时代的最后一个 1.2.x 维护版（U 盘固定卡片）。
 

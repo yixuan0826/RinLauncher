@@ -50,8 +50,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     # 完整版默认 82% 透明，与 1.1.10 的云母观感一致。
     "compactTransparency": 82,
     "miniTransparency": 30,
-    # 已废弃：材质由窗口角色决定（启动台 Acrylic，其它窗口 Mica），这个键
-    # 只为兼容旧配置保留，1.3 再决定实现或移除。
+    # 已废弃：材质由窗口角色决定（启动台 Acrylic，其它窗口 Mica）；这个键只为
+    # 兼容旧配置保留，1.3.0 起不再影响任何行为。
     "backdropMode": "auto",
     # 全局去掉 Windows 快捷方式小箭头（改 HKCU，重启资源管理器后生效）。
     "shortcutArrowGlobal": True,

@@ -45,7 +45,7 @@ ColumnLayout {
                     spacing: 8
 
                     Text {
-                        font.bold: true
+                        font.weight: 630
                         font.pixelSize: Theme.currentTheme.typography.subtitleSize
                         color: Theme.currentTheme.colors.textColor
                         text: qsTr("Rin Launcher")

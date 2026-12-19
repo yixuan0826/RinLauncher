@@ -98,7 +98,7 @@ BUNDLED_FONT_FILES = (
 
 
 def _install_bundled_font() -> None:
-    """把随包的 MiSans 三个字重注册成界面字体。
+    """把随包的 MiSans 两个字重（Medium / Bold）注册成界面字体。
 
     RinUI 的 ``utils.qml`` 把字体族硬编码成 ``Microsoft YaHei``，只设
     ``QApplication`` 默认字体不会生效 —— 还得给这些族名挂替换表。

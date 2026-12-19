@@ -142,6 +142,8 @@ class TrayIcon(QObject):
         if self._tray is not None:
             self._tray.hide()
             self._tray.setContextMenu(None)
+            # 父对象还是 TrayIcon；不 deleteLater 的话反复开关托盘会攒下一串隐藏图标。
+            self._tray.deleteLater()
             self._tray = None
 
     def show_message(self, title: str, text: str) -> None:

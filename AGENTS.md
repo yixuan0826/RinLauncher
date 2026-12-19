@@ -1,6 +1,6 @@
 # AGENTS.md — Rin Launcher 接手指南
 
-> 面向下一位接手的 AI / 工程师。最后更新：2026-12-18，基线 `v1.3.0`（commit 见 `git log`）。
+> 面向下一位接手的 AI / 工程师。最后更新：2026-12-19，基线 `v1.3.1`（commit 见 `git log`）。
 > 发布形态已定案：只有便携 zip，无安装器、无签名（见第 2 节）。
 > 规则优先级：用户当场指令 > 本文件 > 个人偏好。不确定就查代码 / 官方文档，不要凭记忆断言。
 
@@ -156,15 +156,18 @@ tests/ docs/    pytest（改行为必须补回归测试）；Nuitka 迁移、Rin
 `prewarm_settings_window`），`create_editor_window` / `create_settings_window` 因此必须保持
 幂等。
 
-编辑页 / 设置页的**内存规则**（1.3.0 定下，见第 10 节 27~29）：
+编辑页 / 设置页的**内存规则**（1.3.0 定下、1.3.1 修订，见第 10 节 27~33）：
 
-- 输入框 / 下拉框统一用 `qml/components/AppTextField.qml` 与重写后的
-  `qml/components/RinComboBox.qml`，**不要直接用 RinUI 的 `TextField` / `ComboBox`**。
-- 重对话框（`SlotEditorDialog`、`StartMenuDialog`、`IconPickerDialog` 等）在页面里用
-  `Loader` 懒加载、关闭后卸载，不要常驻。
+- 输入框 / 下拉框 / 数值框 / 滑杆 / 进度条 / 复选框统一用 `qml/components/` 下的
+  `AppTextField`、`RinComboBox`、`AppSpinBox`、`AppSlider`、`AppProgressBar`、
+  `AppCheckBox`，**不要直接用 RinUI 的 `TextField` / `ComboBox` / `SpinBox` /
+  `Slider` / `ProgressBar` / `CheckBox`**（各自首次加载要常驻几十 MB，见第 10 节 27）。
+- 重对话框（`SlotEditorDialog`、`StartMenuDialog`、`IconPickerDialog`、颜色选择器）在
+  页面里用 `Loader` 懒加载、关闭后卸载，不要常驻；**Loader 自身必须 `z: 2000`**（见第
+  10 节 31），`RinToast` 用 `z: 3000`。
 - `SettingsWindow.qml` 在 `Component.onCompleted` 关掉 NavigationBar 里不可见却反复
-  捕获整页的 `AcrylicBrush`；切页后 900 ms 调 `ConfigManager.trimWorkingSet()`，关窗 /
-  卸载重对话框后同样提示后端整理工作集。
+  捕获整页的 `AcrylicBrush`，并用空 `Transition` 关掉 `StackView.replace` 的 420 ms
+  过渡。**不要调用 `EmptyWorkingSet` / `trimWorkingSet`**（1.3.1 已整体移除，见第 10 节 32）。
 
 单页窗口**不要在页面内再写一个大标题**：`FluentWindowBase` 的 TitleBar 已经写着「启动台设置」，
 页面里再放一行 Title 字号的标题就是「一页两个标题」，还白吃一行高度。
@@ -369,7 +372,8 @@ $rel.assets | Select-Object name, size, digest
     `save(..., force=True)`，否则写失败测试会被「跳过写盘」骗过；`config.yaml.bak.*` 轮转有
     5 分钟限频（`backups.ROTATE_MIN_INTERVAL`），测试要改内容或把这个常量调 0。
 24. **关于页的运行环境信息进程内缓存**（`ConfigManager._runtime_info_cache`）。别在 QML 页面
-    里反复同步调 `getRuntimeInfo()`；WMI caption 由 `main._prefetch_os_caption` 后台预热。
+    里反复同步调 `getRuntimeInfo()`；系统版本只读注册表 + build 号推导（1.3.1 起不再起
+    PowerShell/WMI，曾因 `Get-CimInstance` 卡死把关于页冻住）。
 25. **QML 上下文属性在窗口销毁时可能先变成 null**。绑定里读 `ConfigManager.xxx` 前先判
     `typeof ConfigManager !== "undefined" && ConfigManager`，否则关闭窗口时刷 TypeError。
 26. **360 卡死防护**（`rin_launcher/antivirus_guard.py`）：主窗口首帧后拉起隐藏的监护
@@ -388,22 +392,40 @@ $rel.assets | Select-Object name, size, digest
     2 MB 左右）。项目里统一用 `qml/components/AppTextField.qml` 与重写后的
     `qml/components/RinComboBox.qml`（Basic + 自绘样式），不要直接用 RinUI 的
     `TextField` / `ComboBox`。
-28. **重对话框不能常驻**：编辑页的格子编辑器里挂着图标选择器（126 格 Fluent 图标
-    GridView + 一堆控件），直接实例化时即使没打开，编辑窗口显示内存也会从约 250 MB
-    涨到约 650 MB（渲染另加）。对话框一律用 `Loader` 懒加载、关闭后 `active = false`
-    卸载；`scripts/verify_ui.py` 找 `startMenuDialog` 前要先通过编辑页的
+28. **重对话框不能常驻**：编辑页的格子编辑器里挂着图标选择器（上百个图标格）+ 一堆控件，
+    直接实例化时即使没打开，编辑窗口显示内存也会从约 250 MB 涨到约 650 MB（渲染另加）。
+    对话框一律用 `Loader` 懒加载、关闭后 `active = false` 卸载；图标选择器的四个页签也
+    用 Loader 按需实例化。`scripts/verify_ui.py` 找 `startMenuDialog` 前要先通过编辑页的
     `openStartMenu()` 激活 Loader。
-29. **设置页切页 / 关窗后的内存**：设置页用 `StackView.replace` 切页（整页销毁重建），
-    Windows 堆不一定会把空闲工作集页还给系统；RinUI `NavigationBar` 的 `AcrylicBrush`
-    即使不可见也会捕获整页。`SettingsWindow.qml` 在 `Component.onCompleted` 里用
-    `disableNavigationBackdrop()` 关掉 AcrylicBrush，切页后 900 ms 调
-    `ConfigManager.trimWorkingSet()`（`rin_launcher.memory.trim_working_set()` →
-    `EmptyWorkingSet`）整理工作集；`main.py` 关窗、编辑页卸载重对话框后也会调。
-    只在明确的空闲点调，别在渲染循环里高频调；它只把工作集换出，提交内存不变。
-30. **安装目录可写性**：`canInstall` 含 `runtime.app_dir_writable()`（目录里写探针），
-    `updater.installDirWritable` 给 QML 显示提示；`_install_archive()` 在冻结运行且
-    目录不可写时直接失败并提示「安装目录不可写，请把程序移到用户目录后重试」，
-    不要只靠脚本跑失败后再回滚。
+29. **设置页切页 / 关闭后的内存**：设置页用 `StackView.replace` 整页销毁重建，Qt QML
+    引擎的类型缓存不会随页面销毁归还（实测首次访问新分类页会常驻大量内存，销毁只回收
+    很少一部分）。`SettingsWindow.qml` 在 `Component.onCompleted` 里用
+    `disableNavigationBackdrop()` 关掉 AcrylicBrush，并用空 `Transition` 关掉
+    `StackView.replace` 的 420 ms 过渡（切页从 400~700 ms 降到多数 10~100 ms）。
+    `reloadCurrentPage()` 必须从 `navigationView` 内部找 `StackView` 取 `currentItem`，
+    NavigationView 没有 `currentItem` 属性。
+30. **安装目录可写性**：`canInstall` 含 `runtime.app_dir_writable()`（目录里写探针，
+    结果缓存 30 秒，`force=True` 才重新探测——下载进度每 256 KB 发信号时不能反复写盘），
+    `updater.installDirWritable` 给 QML 显示提示；安装准备（解压 + 逐文件 sha256 + 复制修复包）
+    在后台线程 `_prepare_install` 里做，主线程 `_finalize_install` 起脚本；冻结运行且
+    目录不可写时直接失败并提示「安装目录不可写，请把程序移到用户目录后重试」。
+31. **`Loader` 必须设 `z`**：`AppDialog` 的 `z: 2000` 只在它自己的父项（Loader 内部）排序，
+    Loader 本身若 `z: 0` 且声明在页面内容之前，加载出来的弹窗会被后面的 `ColumnLayout` /
+    `Flickable` 压住 —— 表现是「遮罩可见、卡片全透明且点不动」。所有页面内弹窗 Loader
+    一律 `z: 2000`，`RinToast` 用 `z: 3000`。`verify_ui.py` 用真实鼠标点击弹窗取消按钮
+    做可点击回归（`QQuickItem.childAt` 只查直接子项，RinUI 的透明 FloatLayer 还会挡住
+    层级命中测试，别用它判可点性）。
+32. **不要调 `EmptyWorkingSet`**：1.3.0 曾在切页 / 关窗 / 卸载弹窗后调
+    `memory.trim_working_set()`（1.3.1 已删除整个模块与 `trimWorkingSet`）。
+    它把整个进程工作集换出，随后绘制 / 交互触发大量 page-in，任务管理器呈现
+    「暴跌 → 暴涨」，调用本身还阻塞 UI 线程；真实占用并不会下降。
+33. **主题重复重建**：RinUI 的 `Theme.setTheme()` 每次都 `Qt.createQmlObject` 新建
+    Light/Dark 对象。窗口 `applyThemeSetting()` 必须按 `appliedThemeMode` 缓存，模式没变
+    直接 return，否则任何设置变更（`settingsChanged`）都会重建主题并重算全窗口绑定。
+34. **验收脚本别装 Python 版 `qInstallMessageHandler`**：Qt 的 QQmlThread 在编译 QML 时
+    发告警会回调 Python handler 抢 GIL，与主线程互锁卡死（表现为切到某页永远不返回）。
+    收集 QML 告警请连 `QQmlEngine.warnings` 信号；`verify_ui.py` 对 RinUI 0.5.0
+    `Slider.qml:131` 的已知上游噪音做了白名单，其它 TypeError 仍算失败。
 
 ## 11. 当前基线与最近工作
 
@@ -427,24 +449,32 @@ Win10 上不铺系统材质、靠 region 加关掉 DWM 非客户区渲染出圆�
 
 1.3.0 立了三条：RinUI 的 TextField / ComboBox 不再直接用（换 `AppTextField` /
 `RinComboBox`），重对话框用 `Loader` 懒加载并关闭即卸载（第 10 节第 27 / 28 条）；
-设置页切页 / 关窗后 `memory.trim_working_set()` 整理工作集，并关掉 NavigationBar 的
-AcrylicBrush（第 29 条）；升级前检查安装目录可写性（第 30 条）。
+关掉 NavigationBar 的 AcrylicBrush（第 29 条）；升级前检查安装目录可写性（第 30 条）。
+其中「切页后 EmptyWorkingSet」在 1.3.1 被证明有害并整段删除（第 10 节第 32 条）。
+
+1.3.1 立了五条：页面内弹窗 `Loader` 必须 `z: 2000`（第 31 条）；不再使用
+`EmptyWorkingSet`；新增 `AppSpinBox` / `AppSlider` / `AppProgressBar` / `AppCheckBox` /
+轻量 `AppIcon` / 懒加载颜色选择器与图标页签，并关掉 `StackView.replace` 过渡；
+隐藏 CLI（含 `--guard360`）在导入 Qt/RinUI 前处理，360 自动检测移后台线程；
+窗口按已应用模式缓存主题（第 33 条）；验收脚本用 `QQmlEngine.warnings` 而不是
+`qInstallMessageHandler`（第 34 条）。
 
 ### 11.2 当前发布基线
 
-每次发版后只更新这一节，历史数字不要往回改：tag / Release `v1.3.0`；测试 399 passed
-（1.3.0 新增 `test_memory.py` 3 个与 `test_install_writable.py` 5 个），qmllint 与
-`check_qml_load` 各 59 个文件 0 失败；体积与 SHA-256 以 Release 页为准。
-1.3.0 是相对 `v1.2.3` 的首个 Nuitka 稳定版，完整变化见 CHANGELOG 的 1.3.0 段；
-1.2.12 起没有启动台搜索与 `pypinyin`，搜索只剩「开始菜单选取」里按名称的 Unicode 正则过滤；
-1.2.13 新增 360 卡死防护（`antivirus_guard.py`）与 OOBE 使用指引页；1.3.0 做了设置 /
-编辑页内存治理与升级前可写性检查。
+每次发版后只更新这一节，历史数字不要往回改：tag / Release `v1.3.1`；测试 417 passed
+（1.3.1 新增 `test_shell_tweaks.py`、`test_audit_regressions.py` 与若干回归用例，
+同时删除 `test_memory.py`），qmllint 与 `check_qml_load` 各 66 个文件 0 失败；
+体积与 SHA-256 以 Release 页为准。
+1.3.1 是 1.3.0 的缺陷与内存治理修复版（对照基线 `v1.3.0`），完整变化见 CHANGELOG 的
+1.3.1 段；1.3.0 是相对 `v1.2.3` 的首个 Nuitka 稳定版；1.2.12 起没有启动台搜索与
+`pypinyin`，搜索只剩「开始菜单选取」里按名称的 Unicode 正则过滤；1.2.13 新增 360 卡死
+防护（`antivirus_guard.py`）与 OOBE 使用指引页。
 
 ### 11.3 下一步建议
 
 1. 安装器与代码签名**已定案不做**（2026-11-30），不要再当待决策项；1.3.0 已发布，`ROADMAP.md` 里仍未勾的是必须真机点一遍的链路（重启 / 恢复模式 / 管理员自启动 / 覆盖升级）。
 2. Program Files 正式支持**取消**；但数据目录 `appmodset.conf` 覆盖机制要留着 —— 便携 zip 解压到只读位置时仍需要它；安装目录可写性已由 `runtime.app_dir_writable()` 在升级前检查。
-3. 设置 / 编辑页内存规则见第 10 节 27~29：新加输入控件用 `AppTextField` / `RinComboBox`，新加对话框走 `Loader` 懒加载，切页 / 关窗后整理工作集。
+3. 设置 / 编辑页内存规则见第 10 节 27~33：新加输入 / 数值 / 滑动 / 复选控件用轻量替代组件，新加对话框走 `Loader` 懒加载并设 `z: 2000`，不要调 `EmptyWorkingSet`。
 4. Win10 22H2 用同版本冻结包复测小窗 / 菜单圆角与材质，以及 MiSans 字重；更新器 / 恢复模式的新改动优先补纯逻辑测试，避免测试里真弹 UAC。
 5. 真机跑一遍 repair.zip 恢复链路：装一次更新 → 删掉安装目录里一个随机 `.dll` →
    在命令行直接跑 `repair.ps1 -Restore -Force` → 确认程序能启动、`data/` 未被改动。

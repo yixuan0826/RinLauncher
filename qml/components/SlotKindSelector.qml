@@ -97,7 +97,7 @@ ColumnLayout {
                         maximumLineCount: 2
                         elide: Text.ElideRight
                         typography: Typography.Caption
-                        font.bold: kindTile.selected
+                        font.weight: kindTile.selected ? 630 : 400
                         color: kindTile.selected
                             ? Theme.currentTheme.colors.primaryColor
                             : Theme.currentTheme.colors.textColor

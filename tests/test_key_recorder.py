@@ -45,3 +45,33 @@ def test_auto_repeat_is_dropped():
 def test_unmatched_release_is_ignored():
     steps = _build_steps([_event(False, "Ctrl", 0.0, 17)])
     assert steps == []
+
+
+def test_recorder_start_and_stop_are_exposed_to_qml(qapp):
+    """QML 里调用 KeyRecorder.start()/stop()；没挂 @Slot 会在运行时 TypeError。"""
+    from rin_launcher.key_recorder import KeyRecorder
+
+    recorder = KeyRecorder()
+    meta = recorder.metaObject()
+    assert meta.indexOfMethod("start()") >= 0
+    assert meta.indexOfMethod("stop()") >= 0
+    # 未在录制时 stop() 是安全空操作，且不会发信号。
+    recorder.stop()
+
+
+def test_recorded_raw_events_are_bounded(qapp, monkeypatch):
+    from rin_launcher import key_recorder
+
+    recorder = key_recorder.KeyRecorder()
+
+    class _Key:
+        def __init__(self, name, vk):
+            self.name = name
+            self.vk = vk
+            self.char = None
+
+    monkeypatch.setattr(recorder, "_listener", object())
+    for index in range(key_recorder._MAX_RAW_EVENTS + 50):
+        recorder._record(True, _Key("A", 65))
+        recorder._record(False, _Key("A", 65))
+    assert len(recorder._raw) <= key_recorder._MAX_RAW_EVENTS

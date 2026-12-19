@@ -51,9 +51,12 @@ AppDialog {
         id: iconPickerLoader
         parent: editor
         anchors.fill: parent
+        // 嵌套弹窗要盖住编辑器自己的表单与 footer，Loader 本身必须有层级。
+        z: 2000
         active: false
         source: "IconPickerDialog.qml"
         onLoaded: {
+            item.objectName = "iconPickerDialog"
             item.picked.connect(function (key) { editor.iconKey = key })
             item.accepted.connect(editor.unloadIconPicker)
             item.rejected.connect(editor.unloadIconPicker)
@@ -68,9 +71,11 @@ AppDialog {
         objectName: "startMenuPicker"
         parent: editor
         anchors.fill: parent
+        z: 2000
         active: false
         source: "StartMenuDialog.qml"
         onLoaded: {
+            item.objectName = "startMenuPickerDialog"
             item.pickMode = true
             item.picked.connect(editor.applyPickedApp)
             item.accepted.connect(editor.unloadStartMenuPicker)
@@ -105,6 +110,7 @@ AppDialog {
     function applyPickedApp(app) {
         editor.kind = "action"
         editor.label = app.name || ""
+        labelField.text = editor.label
         editor.iconKey = app.icon || ""
         inlineAction.load({
             "type": app.kind === "uwp" ? "uwp"
@@ -187,12 +193,19 @@ AppDialog {
                 FormRow {
                     label: qsTr("显示名")
                     description: qsTr("留空就用目标自己的名字")
+                    // 不用 text: editor.label 双向绑定：输入框的清空按钮会直接写 text，
+                    // 把绑定打断，之后「从开始菜单导入」改 editor.label 时输入框就不刷新了。
+                    // 改为 openFor / applyPickedApp 时显式回填，输入时单向写回 editor.label。
                     AppTextField {
+                        id: labelField
                         Layout.fillWidth: true
                         Layout.maximumWidth: 320
                         placeholderText: qsTr("（可选）")
-                        text: editor.label
-                        onTextChanged: editor.label = text
+                        onTextChanged: {
+                            if (editor.label !== text) {
+                                editor.label = text
+                            }
+                        }
                     }
                 }
 
@@ -247,6 +260,7 @@ AppDialog {
         Item { Layout.fillWidth: true }
 
         Button {
+            objectName: "slotEditorCancelButton"
             text: qsTr("先别……")
             onClicked: editor.reject()
         }
@@ -352,6 +366,7 @@ AppDialog {
 
         kind = slot.kind || "action"
         label = slot.label || ""
+        labelField.text = label
         iconKey = slot.icon || ""
 
         targetFields.toolKey = slot.key || ""

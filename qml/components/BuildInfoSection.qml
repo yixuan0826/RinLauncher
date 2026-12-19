@@ -285,6 +285,8 @@ ColumnLayout {
         typography: Typography.Caption
         font.family: "Consolas"
         // Caption 自己的行高偏紧，这里放宽到 1.55 倍，长块读起来不挤。
+        // 没设 lineHeightMode 时默认按倍数算（19 倍行距），会把关于页撑到几千像素。
+        lineHeightMode: Text.FixedHeight
         lineHeight: Math.round(Theme.currentTheme.typography.captionSize * 1.55)
         color: Theme.currentTheme.colors.textSecondaryColor
         text: section.buildText

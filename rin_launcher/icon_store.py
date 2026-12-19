@@ -59,17 +59,22 @@ class IconStore:
         """用户自己的图标库：导入的位图/矢量 + 从程序里抽出来的。"""
         if not self.icon_dir.is_dir():
             return []
-        items = []
-        for path in sorted(self.icon_dir.iterdir(),
-                           key=lambda item: item.stat().st_mtime, reverse=True):
+        entries: list[tuple[float, Path, int]] = []
+        for path in self.icon_dir.iterdir():
             if path.suffix.lower() not in IMAGE_ICON_SUFFIXES:
                 continue
-            items.append({
-                "name": path.stem,
-                "key": icon_key(path),
-                "size": human_size(path.stat().st_size),
-            })
-        return items
+            try:
+                stat = path.stat()
+            except OSError:
+                # 并发删除 / 被占用的文件直接跳过，不让图标库整页报错。
+                continue
+            entries.append((stat.st_mtime, path, stat.st_size))
+        entries.sort(key=lambda row: row[0], reverse=True)
+        return [{
+            "name": path.stem,
+            "key": icon_key(path),
+            "size": human_size(size),
+        } for _mtime, path, size in entries]
 
     # ------------------------------------------------------------------
     # 写入

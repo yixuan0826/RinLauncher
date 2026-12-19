@@ -109,11 +109,19 @@ Window {
         }
     }
 
+    property string appliedThemeMode: ""
+
     function applyThemeSetting() {
         if (typeof ConfigManager === "undefined" || !ConfigManager) {
             return
         }
         var mode = String(ConfigManager.getSettings().theme || "system")
+        // RinUI 的 Theme.setTheme 每次都会重新创建一个 Light/Dark 对象；配置
+        // 任何一项变化都会发 settingsChanged，模式没变就别重放。
+        if (mode === appliedThemeMode) {
+            return
+        }
+        appliedThemeMode = mode
         Theme.setTheme(mode === "light" ? Theme.mode.Light
                       : mode === "dark" ? Theme.mode.Dark
                       : Theme.mode.Auto)

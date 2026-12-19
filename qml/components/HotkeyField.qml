@@ -146,6 +146,11 @@ Item {
     }
 
     Keys.onPressed: function (event) {
+        // Tab 留给焦点切换；热键至少要带修饰键，放行不会漏记任何组合键。
+        if (event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab) {
+            event.accepted = false
+            return
+        }
         event.accepted = true
         if (event.key === Qt.Key_Escape) {
             field.focus = false

@@ -20,6 +20,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import threading
 import time
 import urllib.error
@@ -56,7 +57,7 @@ from rin_launcher.updater_release import (
     parse_release_notes,
     parse_releases,
     release_label,
-    version_tuple,
+    version_key,
 )
 from rin_launcher.updater_repair import (
     MANIFEST_NAME,
@@ -121,6 +122,9 @@ def pick_channel_release(items: list[dict[str, Any]],
 
 class UpdateManager(UpdaterRepairMixin, QObject):
     changed = Signal()
+    #: 下载进度单独走一个信号：QML 里大量绑定挂在 changed 上（canInstall 还要
+    #: 探测安装目录可写性），每 256 KB 发一次 changed 会把整页重算一遍。
+    progressChanged = Signal()
     notify = Signal(str, str)
 
     _stateReady = Signal(str, str)
@@ -132,6 +136,8 @@ class UpdateManager(UpdaterRepairMixin, QObject):
     # 安装完整性校验：进度与结果都从后台线程回主线程。
     _verifyProgress = Signal(int, int)
     _verifyReady = Signal(str, str)
+    #: 后台线程解压 / 校验 / 复制修复包完成后，把结果交回主线程收尾。
+    _installPrepared = Signal(object)
 
     def __init__(self, config_manager: ConfigManager, parent: QObject | None = None):
         super().__init__(parent)
@@ -175,6 +181,7 @@ class UpdateManager(UpdaterRepairMixin, QObject):
         self._downloadFinished.connect(self._apply_download)
         self._speedReady.connect(self._apply_speed_results)
         self._verifyProgress.connect(self._apply_verify_progress)
+        self._installPrepared.connect(self._on_install_prepared)
         self._verifyReady.connect(self._apply_verify)
 
         # pending 必须先读：启动清理会把 updates 里的旧 zip 删掉，得先护住待安装包。
@@ -257,19 +264,19 @@ class UpdateManager(UpdaterRepairMixin, QObject):
     @Property("QVariantList", notify=changed)
     def rollbackReleases(self) -> list[dict[str, Any]]:
         """严格低于当前版本的 Release；顶部更新与这里互不影响。"""
-        current = version_tuple(APP_VERSION)
+        current = version_key(APP_VERSION)
         return [
             {key: value for key, value in item.items() if key != "notes"}
             for item in self._releases
-            if version_tuple(str(item.get("version") or "")) < current
+            if version_key(str(item.get("version") or "")) < current
         ]
 
     @Property("QStringList", notify=changed)
     def rollbackLabels(self) -> list[str]:
-        current = version_tuple(APP_VERSION)
+        current = version_key(APP_VERSION)
         return [
             release_label(item) for item in self._releases
-            if version_tuple(str(item.get("version") or "")) < current
+            if version_key(str(item.get("version") or "")) < current
         ]
 
     @Property(int, notify=changed)
@@ -301,7 +308,7 @@ class UpdateManager(UpdaterRepairMixin, QObject):
         item = self._rollback_release()
         return bool(item and item.get("downloadUrl")) and not self.busy
 
-    @Property(float, notify=changed)
+    @Property(float, notify=progressChanged)
     def progress(self) -> float:
         return self._progress
 
@@ -356,7 +363,7 @@ class UpdateManager(UpdaterRepairMixin, QObject):
         item = self._current_release()
         return (
             bool(item and item.get("downloadUrl"))
-            and version_tuple(str(item.get("version") or "")) > version_tuple(APP_VERSION)
+            and version_key(str(item.get("version") or "")) > version_key(APP_VERSION)
             and not self.busy
         )
 
@@ -403,7 +410,14 @@ class UpdateManager(UpdaterRepairMixin, QObject):
 
     @Slot(str)
     def setChannel(self, channel: str) -> None:
-        self._config.setUpdateChannel(channel)
+        # 检查 / 下载进行中切通道：旧下载线程回来会把状态和版本号写给旧通道，
+        # 状态机就乱了；等这轮结束再切。
+        if self.busy:
+            self.notify.emit("正在检查或下载更新，请等完成后再切换通道", "warning")
+            return
+        if not self._config.setUpdateChannel(channel):
+            self.changed.emit()
+            return
         self._reset()
         self.changed.emit()
 
@@ -560,10 +574,10 @@ class UpdateManager(UpdaterRepairMixin, QObject):
             self.changed.emit()
             return
 
-        current = version_tuple(APP_VERSION)
+        current = version_key(APP_VERSION)
         upgrade_index = next(
             (index for index, item in enumerate(self._releases)
-             if version_tuple(str(item.get("version") or "")) > current),
+             if version_key(str(item.get("version") or "")) > current),
             -1,
         )
         # 顶部「最新版本」只在确实存在可更新版本时有值。直接取列表第一条会在
@@ -577,8 +591,8 @@ class UpdateManager(UpdaterRepairMixin, QObject):
 
         # 自动检查只提醒、不下载；通道决定提醒哪个版本。
         candidate = pick_channel_release(self._releases, self.channel)
-        newer = (candidate is not None and version_tuple(
-            str(candidate.get("version") or "")) > version_tuple(APP_VERSION))
+        newer = (candidate is not None and version_key(
+            str(candidate.get("version") or "")) > version_key(APP_VERSION))
         if newer:
             self._state = STATE_IDLE
             self._message = f"发现新版本 v{candidate['version']}，选择版本后点「下载」"
@@ -608,10 +622,10 @@ class UpdateManager(UpdaterRepairMixin, QObject):
         return None
 
     def _rollback_items(self) -> list[dict[str, Any]]:
-        current = version_tuple(APP_VERSION)
+        current = version_key(APP_VERSION)
         return [
             item for item in self._releases
-            if version_tuple(str(item.get("version") or "")) < current
+            if version_key(str(item.get("version") or "")) < current
         ]
 
     def _rollback_release(self) -> dict[str, Any] | None:
@@ -664,8 +678,8 @@ class UpdateManager(UpdaterRepairMixin, QObject):
         """下载顶部选中的更新版本；下载完停在「已下载」，等用户点安装。"""
         item = self._current_release()
         if (item is not None
-                and version_tuple(str(item.get("version") or ""))
-                <= version_tuple(APP_VERSION)):
+                and version_key(str(item.get("version") or ""))
+                <= version_key(APP_VERSION)):
             self.notify.emit("旧版本请在页面底部的回滚区选择", "info")
             return
         self._download_item(item)
@@ -698,7 +712,7 @@ class UpdateManager(UpdaterRepairMixin, QObject):
 
     def _apply_progress(self, progress: float) -> None:
         self._progress = max(0.0, min(1.0, progress))
-        self.changed.emit()
+        self.progressChanged.emit()
 
     def _download_worker(self, url: str, version: str, digest: str) -> None:
         ecoqos.enable_current_thread()
@@ -789,7 +803,7 @@ class UpdateManager(UpdaterRepairMixin, QObject):
         if not archive.is_file():
             self._fail("更新包不存在，请重新下载")
             return
-        self._install_archive(archive)
+        self._start_install_async(archive)
 
     @Slot(result=str)
     def chooseUpdateArchive(self) -> str:
@@ -814,8 +828,7 @@ class UpdateManager(UpdaterRepairMixin, QObject):
         if not archive.is_file() or archive.stat().st_size == 0:
             self._fail("更新包不存在或为空")
             return False
-        self._install_archive(archive)
-        return True
+        return self._start_install_async(archive)
 
     @Slot()
     def installFromFile(self) -> None:
@@ -828,7 +841,7 @@ class UpdateManager(UpdaterRepairMixin, QObject):
         path, _ = QFileDialog.getOpenFileName(
             None, "选择更新包", str(folder), "更新包 (*.zip);;所有文件 (*)")
         if path:
-            self._install_archive(Path(path))
+            self._start_install_async(Path(path))
     # ------------------------------------------------------------------
     # 待安装（download 模式：下载后下次启动安装）
     # ------------------------------------------------------------------
@@ -845,11 +858,29 @@ class UpdateManager(UpdaterRepairMixin, QObject):
         if not runtime.is_frozen():
             self.notify.emit("源码模式不支持自动安装更新", "warning")
             return False
+        # 待安装记录跨了一次重启：磁盘上的包可能被替换或截断，安装前按记录的
+        # sha256 重新算一遍，别把「已校验」当成永久有效。
+        digest = str(self._pending.get("digest") or "")
+        verified = False
+        if digest.startswith("sha256:"):
+            expected = digest.split(":", 1)[1].strip().lower()
+            if expected:
+                try:
+                    actual = hashlib.sha256()
+                    with open(archive, "rb") as handle:
+                        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                            actual.update(chunk)
+                    verified = actual.hexdigest().lower() == expected
+                except OSError:
+                    verified = False
+                if not verified:
+                    self._clear_pending()
+                    self._fail("待安装的更新包校验失败，请重新下载")
+                    return False
         self._downloaded_version = version
         self._state = STATE_READY
-        self._digest_verified = bool(self._pending.get("digest"))
-        self._install_archive(archive)
-        return True
+        self._digest_verified = verified
+        return self._start_install_async(archive)
 
     def _schedule_startup_install(self) -> None:
         """download / install 模式：启动后自动接手待安装的更新。
@@ -858,6 +889,10 @@ class UpdateManager(UpdaterRepairMixin, QObject):
         覆盖仍走 ``_install_archive`` 的同一条路径（会先确认辅助进程活着）。
         """
         if not self._pending or not runtime.is_frozen():
+            return
+        # 恢复类进程只开恢复窗口，不抢单实例锁；让它 15 秒后自动覆盖安装会与
+        # 正在运行的主实例打架。
+        if self._config.getLaunchMode() != "normal":
             return
         if self.autoUpdateMode not in ("download", "install"):
             return
@@ -871,7 +906,7 @@ class UpdateManager(UpdaterRepairMixin, QObject):
         QTimer.singleShot(15000, self.installPending)
 
     def _install_archive(self, archive: Path) -> None:
-        """校验并安装一个 zip；在线下载与「从文件安装」共用这一条路径。"""
+        """同步校验并安装一个 zip（测试与内部兜底用）；界面入口走异步版本。"""
         try:
             if not archive.is_file() or archive.stat().st_size == 0:
                 self._fail("更新包不存在或为空")
@@ -879,7 +914,62 @@ class UpdateManager(UpdaterRepairMixin, QObject):
             if runtime.is_frozen() and not runtime.app_dir_writable():
                 self._fail("安装目录不可写，请把程序移到用户目录后重试")
                 return
-            staging = self._updates_dir() / f"staging-{int(time.time())}"
+            prepared = self._prepare_install(archive)
+            if prepared.get("error"):
+                self._fail(str(prepared["error"]))
+                return
+            self._finalize_install(prepared)
+        except Exception as exc:
+            logger.exception("Installing update failed")
+            self._fail(f"安装更新失败：{exc}")
+
+    def _start_install_async(self, archive: Path) -> bool:
+        """界面入口：解压、逐文件 sha256 与复制修复包（约 100 MB）挪到后台线程。
+
+        主线程只做前置检查并显示「正在校验更新包…」，准备完回到主线程起脚本；
+        失败时清理 staging 目录。
+        """
+        try:
+            if not archive.is_file() or archive.stat().st_size == 0:
+                self._fail("更新包不存在或为空")
+                return False
+            if runtime.is_frozen() and not runtime.app_dir_writable():
+                self._fail("安装目录不可写，请把程序移到用户目录后重试")
+                return False
+        except OSError:
+            self._fail("更新包不存在或为空")
+            return False
+        self._state = STATE_INSTALLING
+        self._message = "正在校验更新包…"
+        self.changed.emit()
+
+        def work() -> None:
+            try:
+                result = self._prepare_install(archive)
+            except Exception as exc:
+                logger.exception("Preparing update failed")
+                result = {"error": f"安装更新失败：{exc}"}
+            self._installPrepared.emit(result)
+
+        threading.Thread(target=work, name="rin-update-prepare", daemon=True).start()
+        return True
+
+    @Slot(object)
+    def _on_install_prepared(self, prepared: dict[str, Any]) -> None:
+        if prepared.get("error"):
+            self._fail(str(prepared["error"]))
+            return
+        try:
+            self._finalize_install(prepared)
+        except Exception as exc:
+            logger.exception("Installing update failed")
+            self._fail(f"安装更新失败：{exc}")
+
+    def _prepare_install(self, archive: Path) -> dict[str, Any]:
+        staging = self._updates_dir() / f"staging-{int(time.time())}"
+        try:
+            if staging.exists():
+                shutil.rmtree(staging, ignore_errors=True)
             with zipfile.ZipFile(archive) as bundle:
                 # 防 Zip Slip：所有条目必须落在 staging 目录内。
                 root = staging.resolve()
@@ -890,58 +980,76 @@ class UpdateManager(UpdaterRepairMixin, QObject):
                 bundle.extractall(staging)
             exe = next(staging.rglob("RinLauncher.exe"), None)
             if exe is None:
-                self._fail("更新包里没有 RinLauncher.exe")
-                return
+                return self._prepare_failure(staging, "更新包里没有 RinLauncher.exe")
             payload = exe.parent
             ok, detail = self._verify_payload(payload)
             if not ok:
-                self._fail(f"更新包完整性校验失败：{detail}")
-                return
+                return self._prepare_failure(staging, f"更新包完整性校验失败：{detail}")
             # 先留一份修复包：数据目录一定可写，安装脚本校验通过后再落到
             # 安装目录的 repair.zip。复制失败就不动系统文件。
             try:
                 repair_next = self._stage_repair_archive(archive)
             except OSError as exc:
-                self._fail(f"无法准备修复包 repair.zip：{exc}")
-                return
-            target = runtime.app_dir()
-            script = self._updates_dir() / "apply-update.ps1"
-            result = self._result_file()
-            marker = self._updates_dir() / UPDATE_MARKER
-            try:
-                result.unlink(missing_ok=True)
-            except OSError:
-                logger.debug("无法删除旧的安装结果文件", exc_info=True)
-            marker.write_text(json.dumps({
-                "stage": "pending",
-                "version": self._downloaded_version,
-                "started": time.strftime("%Y-%m-%d %H:%M:%S"),
-                "target": str(target),
-            }, ensure_ascii=False), encoding="utf-8")
-
-            powershell.write_script(script, self._install_script())
-            proc = powershell.spawn_hidden(script, [
-                "-TargetPid", str(os.getpid()),
-                "-Payload", str(payload),
-                "-Target", str(target),
-                "-Exe", exe.name,
-                "-LogFile", str(result),
-                "-Marker", str(marker),
-                "-RepairNext", str(repair_next),
-            ], cwd=target)
-            logger.info(
-                "Update helper started: pid=%s payload=%s target=%s",
-                proc.pid, payload, target)
-            self._pending_proc = proc
-            self._state = STATE_INSTALLING
-            self._message = "正在退出并安装更新…"
-            self.changed.emit()
-            # 700ms 后再确认辅助进程还活着：脚本立刻退出说明它根本没跑起来
-            # （解析失败 / 被策略拦下），这时候绝不能把主程序关掉。
-            QTimer.singleShot(700, self._confirm_install_started)
+                return self._prepare_failure(staging, f"无法准备修复包 repair.zip：{exc}")
+            return {
+                "payload": payload,
+                "exeName": exe.name,
+                "repair_next": repair_next,
+                "staging": staging,
+            }
         except Exception as exc:
-            logger.exception("Installing update failed")
-            self._fail(f"安装更新失败：{exc}")
+            logger.exception("Preparing update archive failed")
+            return self._prepare_failure(staging, f"安装更新失败：{exc}")
+
+    @staticmethod
+    def _prepare_failure(staging: Path, message: str) -> dict[str, Any]:
+        try:
+            if staging.exists():
+                shutil.rmtree(staging, ignore_errors=True)
+        except OSError:
+            pass
+        return {"error": message}
+
+    def _finalize_install(self, prepared: dict[str, Any]) -> None:
+        """主线程收尾：写安装标记、拉起安装脚本并安排「确认脚本活着」。"""
+        payload = Path(prepared["payload"])
+        repair_next = Path(prepared["repair_next"])
+        exe_name = str(prepared.get("exeName") or "RinLauncher.exe")
+        target = runtime.app_dir()
+        script = self._updates_dir() / "apply-update.ps1"
+        result = self._result_file()
+        marker = self._updates_dir() / UPDATE_MARKER
+        try:
+            result.unlink(missing_ok=True)
+        except OSError:
+            logger.debug("无法删除旧的安装结果文件", exc_info=True)
+        marker.write_text(json.dumps({
+            "stage": "pending",
+            "version": self._downloaded_version,
+            "started": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "target": str(target),
+        }, ensure_ascii=False), encoding="utf-8")
+
+        powershell.write_script(script, self._install_script())
+        proc = powershell.spawn_hidden(script, [
+            "-TargetPid", str(os.getpid()),
+            "-Payload", str(payload),
+            "-Target", str(target),
+            "-Exe", exe_name,
+            "-LogFile", str(result),
+            "-Marker", str(marker),
+            "-RepairNext", str(repair_next),
+        ], cwd=target)
+        logger.info(
+            "Update helper started: pid=%s payload=%s target=%s",
+            proc.pid, payload, target)
+        self._pending_proc = proc
+        self._state = STATE_INSTALLING
+        self._message = "正在退出并安装更新…"
+        self.changed.emit()
+        # 700ms 后再确认辅助进程还活着：脚本立刻退出说明它根本没跑起来
+        # （解析失败 / 被策略拦下），这时候绝不能把主程序关掉。
+        QTimer.singleShot(700, self._confirm_install_started)
 
     @staticmethod
     def _verify_payload(payload: Path) -> tuple[bool, str]:

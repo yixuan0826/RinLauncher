@@ -12,7 +12,7 @@ from rin_launcher import __version__ as APP_VERSION
 
 REPO = "yixuan0826/RinLauncher"
 API_ROOT = f"https://api.github.com/repos/{REPO}/releases"
-ASSET_NAME = "rinlauncher.zip"
+ASSET_NAME = "RinLauncher.zip"
 USER_AGENT = f"RinLauncher/{APP_VERSION}"
 
 MIRRORS: dict[str, str] = {
@@ -35,10 +35,33 @@ STATE_INSTALLING = "installing"
 STATE_ERROR = "error"
 
 
-def version_tuple(tag: str) -> tuple[int, ...]:
-    """把 ``v1.2.3-beta`` 这类 tag 变成可比较的数字元组。"""
-    numbers = [int(part) for part in re.findall(r"\d+", str(tag))[:4]]
-    return tuple(numbers) if numbers else (0,)
+_VERSION_RE = re.compile(
+    r"^[vV.]*(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:\.(\d+))?(?:-([0-9A-Za-z.-]+))?")
+
+
+def version_key(tag: str) -> tuple[tuple[int, int, int, int], int, tuple]:
+    """把 ``v1.2.3-beta.1`` 这类 tag 变成可比较的键。
+
+    按 SemVer 比较：先比数字版本（缺的段补 0），同号时正式版大于预发布；预发布
+    标识符逐段比较——纯数字段按数值、字母段按字典序，数字段小于字母段，段数多
+    的更大（1.3.0-beta.2 > 1.3.0-beta.1 > 1.3.0-alpha）。无法解析的返回最低键。
+    """
+    match = _VERSION_RE.match(str(tag or "").strip())
+    if not match:
+        return ((0, 0, 0, 0), 0, ())
+    core = tuple(int(match.group(index) or 0) for index in range(1, 5))
+    pre = match.group(5)
+    if not pre:
+        return (core, 1, ())
+    tokens: list[tuple[int, int, str]] = []
+    for part in re.split(r"[.\-]", pre):
+        if not part:
+            continue
+        if part.isdigit():
+            tokens.append((0, int(part), ""))
+        else:
+            tokens.append((1, 0, part.lower()))
+    return (core, 0 if tokens else 1, tuple(tokens))
 
 
 _HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
@@ -85,7 +108,7 @@ def parse_releases(payload: Any, *,
         asset = next(
             (item for item in assets
              if isinstance(item, dict)
-             and str(item.get("name") or "").lower() == ASSET_NAME),
+             and str(item.get("name") or "").lower() == ASSET_NAME.lower()),
             None,
         )
         items.append({
@@ -101,7 +124,7 @@ def parse_releases(payload: Any, *,
             "current": version == APP_VERSION,
             "notes": clean_release_notes(str(raw.get("body") or "")),
         })
-    items.sort(key=lambda item: version_tuple(item["version"]), reverse=True)
+    items.sort(key=lambda item: version_key(item["version"]), reverse=True)
     return items[:max(1, limit)]
 
 

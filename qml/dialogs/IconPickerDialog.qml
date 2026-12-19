@@ -108,6 +108,11 @@ AppDialog {
         open()
     }
 
+    // 验收脚本用：直接切页签（id tabs 在组件内部，外部表达式够不到）。
+    function selectTab(index) {
+        tabs.currentIndex = index
+    }
+
     function reloadCustom() {
         customIcons = ConfigManager.getCustomIcons()
     }
@@ -135,9 +140,14 @@ AppDialog {
             Layout.fillHeight: true
             currentIndex: tabs.currentIndex
 
+            // 四个页签按需实例化：一次建四个 IconGrid 会创建几百个图标格 delegate。
             // ── 0：内置 Fluent 图标 ──
-            ColumnLayout {
-                spacing: 8
+            Loader {
+                id: fluentTabLoader
+                active: tabs.currentIndex === 0
+                sourceComponent: Component {
+                    ColumnLayout {
+                        spacing: 8
 
                 Text {
                     Layout.fillWidth: true
@@ -155,11 +165,21 @@ AppDialog {
                     selectedKey: picker.pendingKey
                     onPicked: picker.pendingKey = iconKey
                 }
+                    }
+                }
+                onLoaded: {
+                    item.width = Qt.binding(function () { return fluentTabLoader.width })
+                    item.height = Qt.binding(function () { return fluentTabLoader.height })
+                }
             }
 
             // ── 1：随包 Lawnicons ──
-            ColumnLayout {
-                spacing: 8
+            Loader {
+                id: bundledTabLoader
+                active: tabs.currentIndex === 1
+                sourceComponent: Component {
+                    ColumnLayout {
+                        spacing: 8
 
                 Text {
                     Layout.fillWidth: true
@@ -177,11 +197,21 @@ AppDialog {
                     selectedKey: picker.pendingKey
                     onPicked: picker.pendingKey = iconKey
                 }
+                    }
+                }
+                onLoaded: {
+                    item.width = Qt.binding(function () { return bundledTabLoader.width })
+                    item.height = Qt.binding(function () { return bundledTabLoader.height })
+                }
             }
 
             // ── 2：我的图标 ──
-            ColumnLayout {
-                spacing: 8
+            Loader {
+                id: customTabLoader
+                active: tabs.currentIndex === 2
+                sourceComponent: Component {
+                    ColumnLayout {
+                        spacing: 8
 
                 RowLayout {
                     Layout.fillWidth: true
@@ -243,10 +273,20 @@ AppDialog {
                                + "或到「从文件获取」页把程序 / 快捷方式的图标取出来。")
                 }
             }
+                }
+                onLoaded: {
+                    item.width = Qt.binding(function () { return customTabLoader.width })
+                    item.height = Qt.binding(function () { return customTabLoader.height })
+                }
+            }
 
             // ── 3：从文件获取（程序提取 / 图片导入）──
-            ColumnLayout {
-                spacing: 10
+            Loader {
+                id: fileTabLoader
+                active: tabs.currentIndex === 3
+                sourceComponent: Component {
+                    ColumnLayout {
+                        spacing: 10
 
                 Text {
                     Layout.fillWidth: true
@@ -260,10 +300,22 @@ AppDialog {
                 FormRow {
                     label: qsTr("文件")
                     AppTextField {
+                        id: extractField
                         Layout.fillWidth: true
                         placeholderText: qsTr("程序、快捷方式或图片的路径")
-                        text: picker.extractPath
-                        onTextChanged: picker.extractPath = text
+                        onTextChanged: {
+                            if (picker.extractPath !== text) {
+                                picker.extractPath = text
+                            }
+                        }
+                    }
+                    Connections {
+                        target: picker
+                        function onExtractPathChanged() {
+                            if (extractField.text !== picker.extractPath) {
+                                extractField.text = picker.extractPath
+                            }
+                        }
                     }
                     Button {
                         text: qsTr("浏览…")
@@ -272,6 +324,7 @@ AppDialog {
                             var path = ConfigManager.pickIconSource()
                             if (path.length > 0) {
                                 picker.extractPath = path
+                                extractField.text = path
                             }
                         }
                     }
@@ -342,6 +395,12 @@ AppDialog {
 
                 Item { Layout.fillHeight: true }
             }
+                }
+                onLoaded: {
+                    item.width = Qt.binding(function () { return fileTabLoader.width })
+                    item.height = Qt.binding(function () { return fileTabLoader.height })
+                }
+            }
         }
     }
 
@@ -364,6 +423,7 @@ AppDialog {
         }
 
         Button {
+            objectName: "iconPickerCancelButton"
             text: qsTr("先别……")
             onClicked: picker.reject()
         }

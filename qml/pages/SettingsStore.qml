@@ -51,7 +51,7 @@ QtObject {
           icon: "ic_fluent_heart_20_regular" }
     ]
 
-    readonly property string appVersion: ConfigManager
+    readonly property string appVersion: typeof ConfigManager !== "undefined" && ConfigManager
         ? String(ConfigManager.getRuntimeInfo().version || "") : ""
 
     readonly property var updater: UpdateManager
@@ -72,7 +72,7 @@ QtObject {
         Math.min(currentIndex, sections.length - 1))]
 
     // 分类页可能不在（用户切走了），刷新交给窗口转给当前页。
-    signal toastRequested(string message, int severity)
+    signal toastRequested(string message, string severity)
     signal reloadRequested()
     signal backupReloadRequested()
     signal storageReloadRequested()
@@ -173,7 +173,7 @@ QtObject {
         }
         // 页面销毁 / 程序退出时定时器可能还欠着一拍，此时上下文已经开始拆了，
         // 拿不到 ConfigManager。丢掉这最后一拍没有副作用：下次进来还会重读配置。
-        if (!ConfigManager) {
+        if (typeof ConfigManager === "undefined" || !ConfigManager) {
             return
         }
         var payload = pending

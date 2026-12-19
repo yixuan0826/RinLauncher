@@ -20,18 +20,37 @@ from rin_launcher.updater_release import (
     parse_release_notes,
     parse_releases,
     release_label,
-    version_tuple,
+    version_key,
 )
 
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def test_version_tuple_handles_tags():
-    assert version_tuple("v1.2.3") == (1, 2, 3)
-    assert version_tuple("1.2.3-beta.1") == (1, 2, 3, 1)
-    assert version_tuple("1.2.4-pre") == (1, 2, 4)
-    assert version_tuple("v2") == (2,)
-    assert version_tuple("") == (0,)
+def test_version_key_orders_prereleases_and_releases():
+    assert version_key("v1.2.3") == version_key("1.2.3")
+    assert version_key("v.1.1.2") == version_key("1.1.2")
+    assert version_key("v2") == version_key("2.0.0")
+    assert version_key("") < version_key("0.0.1")
+    # 稳定版高于同号预发布：1.3.0-pre 必须能升到 1.3.0。
+    assert version_key("1.3.0") > version_key("1.3.0-pre")
+    assert version_key("1.3.0") > version_key("1.3.0-beta.1")
+    # 老版本里的 beta.1 不能被当成比正式版更大的版本。
+    assert version_key("1.2.3") > version_key("1.2.3-beta.1")
+    # 预发布内部按段比较：alpha < beta；beta.1 < beta.2；beta < beta.1。
+    assert version_key("1.2.3-beta.1") > version_key("1.2.3-alpha.9")
+    assert version_key("1.2.3-beta.2") > version_key("1.2.3-beta.1")
+    assert version_key("1.2.3-beta.1") > version_key("1.2.3-beta")
+    # 数字段低于字母段。
+    assert version_key("1.2.3-1") < version_key("1.2.3-alpha")
+    # Release 列表按新到旧排序时，同号正式版排在预发布前面。
+    releases = parse_releases([
+        {"tag_name": "v1.3.0-pre", "assets": [], "published_at": "2026-12-01"},
+        {"tag_name": "v1.3.0", "assets": [], "published_at": "2026-12-02"},
+        {"tag_name": "v1.2.3-beta.1", "assets": [], "published_at": "2026-11-01"},
+        {"tag_name": "v1.2.3", "assets": [], "published_at": "2026-11-02"},
+    ])
+    assert [item["version"] for item in releases] == [
+        "1.3.0", "1.3.0-pre", "1.2.3", "1.2.3-beta.1"]
 
 
 def test_release_notes_are_sanitized_for_markdown():
@@ -720,5 +739,55 @@ def test_install_update_file_requires_frozen(qapp, tmp_path):
     try:
         assert updater.installUpdateFile(str(archive)) is False
         assert any("源码模式" in message for message in errors)
+    finally:
+        manager.stopWatching()
+
+
+def test_progress_uses_dedicated_signal(qapp, tmp_path):
+    """下载进度只发 progressChanged，不去轰炸挂在 changed 上的整页绑定。"""
+    manager, updater = _auto_updater(tmp_path)
+    try:
+        events = []
+        updater.changed.connect(lambda: events.append("changed"))
+        updater.progressChanged.connect(lambda: events.append("progress"))
+        updater._apply_progress(0.5)
+        assert abs(updater.progress - 0.5) < 1e-6
+        assert events == ["progress"]
+    finally:
+        manager.stopWatching()
+
+
+def test_set_channel_refuses_while_busy(qapp, tmp_path, monkeypatch):
+    manager, updater = _auto_updater(tmp_path)
+    try:
+        calls = []
+        notes = []
+        monkeypatch.setattr(manager, "setUpdateChannel",
+                            lambda channel: calls.append(channel) or True)
+        updater.notify.connect(lambda msg, sev: notes.append((msg, sev)))
+        updater._state = "downloading"
+        updater.setChannel("prerelease")
+        assert calls == []
+        assert notes and "切换通道" in notes[0][0]
+    finally:
+        manager.stopWatching()
+
+
+def test_pending_install_rejects_changed_archive(qapp, tmp_path, monkeypatch):
+    """待安装包在重启期间被换掉时，按 pending 里的 sha256 重新校验并拒绝安装。"""
+    import rin_launcher.updater as updater_module
+
+    manager, updater = _auto_updater(tmp_path)
+    archive = _archive(manager)
+    try:
+        updater._save_pending("1.3.0", archive, "sha256:" + "0" * 64)
+        monkeypatch.setattr(updater_module.runtime, "is_frozen", lambda: True)
+        installed = []
+        monkeypatch.setattr(updater, "_install_archive",
+                            lambda path: installed.append(path))
+        assert updater.installPending() is False
+        assert installed == []
+        assert updater.pendingInstallVersion == ""
+        assert not _pending_file(manager).exists()
     finally:
         manager.stopWatching()

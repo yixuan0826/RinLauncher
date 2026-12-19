@@ -4,6 +4,100 @@
 [Releases](https://github.com/yixuan0826/RinLauncher/releases)。
 1.2.4-pre 起所有版本都只发布便携 `RinLauncher.zip`，不提供安装器、未签名，SmartScreen 提示属预期。
 
+## 1.3.1（Remielle）— 2026-12-19
+
+> **正式版**，对照基线 `v1.3.0`。仍只发布便携 `RinLauncher.zip`，不提供安装器、未签名，
+> SmartScreen 提示属预期。
+
+### 修复
+
+- **设置 / 编辑页弹窗恢复可点**：`Loader` 自身补 `z: 2000`（`LauncherSettingsPage` 两个、
+  `SlotEditorDialog` 两个、个性化的颜色选择器 Loader），修复 1.3.0 懒加载后开始菜单
+  选择器 / 格子编辑器 / 图标选择器「只看见遮罩、卡片全透明且点不动」；`RinToast` 抬到
+  `z: 3000`，提示不再被弹窗遮住。
+- **内存骤升骤降与切页卡顿**：
+  - 移除 UI 线程的 `EmptyWorkingSet`（删除 `memory.py` 与 `ConfigManager.trimWorkingSet`、
+    设置页 900 ms 的 `trimTimer`、弹窗卸载与关窗后的调用）：它只把工作集页换出，造成
+    任务管理器里「暴跌 → page-in 暴涨」，调用本身还阻塞 UI 线程。
+  - 关闭 `NavigationView` 内部 `StackView.replace` 的 420 ms 淡入 + 位移过渡，设置页切页
+    直接替换（实测耗时从 400~700 ms 降到多数 10~100 ms）。
+  - 重控件瘦身：个性化颜色选择器改为点击后懒加载的 `ColorPickerDialog`（原来常驻
+    `DropDownColorPicker`）；`SpinBox` / `Slider` / `ProgressBar` / `CheckBox` 换成轻量
+    自绘的 `AppSpinBox` / `AppSlider` / `AppProgressBar` / `AppCheckBox`；`AppIcon` 改用
+    字体图标 `Text`（不再加载 RinUI `Icon`），`ColorOverlay` 仅随包单色 SVG 按需加载；
+    图标选择器四个页签改为 Loader 按需实例化。
+  - 下载进度改用独立的 `progressChanged` 信号，不再每 256 KB 让挂在 `changed` 上的整页
+    绑定重算；`runtime.app_dir_writable()` 结果缓存 30 秒，下载中不再反复写删探针文件；
+    `SettingsStore` 里更新相关的属性绑定不再被下载进度风暴触发。
+- **设置窗口刷新当前页恢复生效**：`SettingsWindow.reloadCurrentPage()` 改为从
+  `NavigationView` 内部 `StackView` 取 `currentItem`（原来读不存在的
+  `navigationView.currentItem`，重置 / 重读配置 / 导入配置后页面不刷新）。
+- **更新**：
+  - 版本比较改为完整 SemVer 键：`1.3.0-pre` 能升级到同号正式版 `1.3.0`；`1.2.3` 不再把
+    `1.2.3-beta.1` 当成更新；预发布内部按段比较（alpha < beta < beta.1 < beta.2）。
+  - 待安装包重启后安装前按 `pending-install.json` 的 sha256 重新校验；检查 / 下载期间
+    切换更新通道会被拒绝并提示；更新安装的「解压 + 逐文件 sha256 + 复制 repair 包」移到
+    后台线程，失败清理 staging 目录；资产名统一显示为 `RinLauncher.zip`。
+- **只读安装目录与配置**：
+  - 快捷方式小箭头（`shell_tweaks`）在冻结包安装目录只读时使用真实数据目录并吞掉
+    `OSError`，不再启动即崩；数据目录 `appmodset.conf` 覆盖文件只写显式改过的键
+    （`partial` 标记），旧版整份模板覆盖文件不再把安装目录里预置的 `recovery` /
+    `channel` 冲回默认值。
+  - 恢复模式的 ConfigManager 不再启动自动备份 / 缩略图清理定时器；恢复类进程不再
+    15 秒后自动安装待更新。
+  - `getRuntimeInfo()` 不再同步起 PowerShell 查 WMI Caption（某些机器上会卡住关于页），
+    直接用注册表值 + build 号推导 Windows 版本；`--prefetch_os_caption` 预热删除。
+  - `DEFAULT_CONFIG_DIR` 跟随 `%APPDATA%`；YAML 里写成字符串的 `"false"` 不再被
+    `bool()` 当成 `True`；`updateSettings` 写盘失败时回滚内存值；重置配置保持
+    appmodset 的更新通道；`@Slot(bool)` 与无参方法不匹配修正。
+- **后台行为**：
+  - 隐藏命令行入口（`--guard360` / `--runtime-info` / `--set-startup-mode` / `--quit`）
+    移到导入 Qt / RinUI 之前处理：360 监护进程不再白占上百 MB 内存与整套启动导入；
+    360 自动检测移到后台线程，避免每 3 秒在主线程全量枚举进程。
+  - 无 U 盘时不再每 5 秒起 PowerShell 查 CIM；网络盘 / 光驱不读卷标；小窗 2.5 秒刷新
+    不再清掉断网 UNC 的 60 秒负缓存（避免周期性 SMB 卡 GUI）。
+  - 关闭编辑窗口 / 退出时停止按键录制；`KeyRecorder.start()/stop()` 补上 `@Slot()`
+    （以前 QML 调不到，录制按钮不可用）；录制原始事件设上限。
+  - `cleanTempFiles()` 不再删除 `repair-next.zip` / `pending-install.json` /
+    `update-in-progress.json`（硬约束 8）。
+  - `setStartupMode` 的 schtasks 操作移到后台线程并给 schtasks 加 15 秒超时；托盘反复
+    开关不再累积隐藏 `QSystemTrayIcon`；提权调用 `CloseHandle` 并修正 UAC 取消检测；
+    源码模式的提权启动命令不再用 `sys.argv[0]`；图标库条目 `stat()` 失败时跳过。
+  - 日志在读取配置前先缓冲到内存，配置恢复阶段的告警不再丢失；导出日志 zip 只保留最近
+    3 份。
+- **界面**：
+  - 设置 toast 的 `severity` 参数类型修正（warning / error 不再退化成 info）；关于页
+    BuildInfo 文本块行高改为固定像素（原来被当倍数把整页撑到几千像素）；OOBE 再次打开
+    时回到第 0 步并重读配置，留空热键保持为空，未完成关闭时回滚主题预览；单页窗口
+    （OOBE / 恢复模式）不再在页内重复大标题。
+  - 每个窗口按已应用模式缓存，模式不变不再重复 `Theme.setTheme`（避免每次设置变更都
+    重建 Light/Dark 对象与全窗口绑定）；设置页 reload 期间挡住控件赋值触发的回写。
+  - 修复 `AppTextField` 双向绑定被清空按钮打断、磁盘下拉不显示当前值、回滚下拉被用户
+    选择后丢同步、`StartMenuDialog` 挑选模式仍可多选、`HotkeyField` 吞掉 Tab、
+    `ConfirmDialog` 回调残留、启动台槽位移动不跳过无效槽位、`SystemControlBar` 上下文
+    属性判空、字号统一 `font.weight: 630` 等问题。
+- **验收脚本与测试**：
+  - `verify_ui.py`：改用 `QQmlEngine.warnings` 收集 QML 告警（不用
+    `qInstallMessageHandler`，避免 QQmlThread 抢先抢 GIL 与主线程互锁），新增真实鼠标
+    点击弹窗取消按钮 / 颜色选择器弹窗、`startMenuDialog.filtered` 与列表数一致性、图标
+    选择器四页签切换截图、关键失败非零退出与 `report.json` 的 `ok` 字段；
+    `verify_modes.py` 补 `StackView.currentItem` 切页等待、OOBE 四步与重开校验、槽位添加
+    结果校验与失败非零退出。
+  - pytest 从 399 增至 417：新增 `test_shell_tweaks.py`、`test_audit_regressions.py`，
+    并补充版本比较、appmodset 部分覆盖、USB 不启 PowerShell、清理保护、可写性缓存、
+    进度信号、通道切换互斥、待安装包 digest 复核、按键录制槽与上限、网络路径缓存保留
+    等回归用例。
+
+### 已知限制
+
+- 设置窗口逐个首次访问分类页时仍会有一次性内存与加载开销（Qt QML 引擎的类型缓存不会
+  随页面销毁归还给系统）；1.3.1 已把重页的控件类型和过渡耗时压下来，但未改三个窗口共享
+  同一 QML 引擎的架构。
+- 本机 360 国际版已卸载，360 真机重启链路未做人工实测；`repair.ps1 -Restore` 真机恢复
+  与管理员自启动仍只有自动化 / dry-run 覆盖。
+- 打开颜色选择器时 RinUI 0.5.0 的 `Slider.qml` 仍会打印上游控制的构造期 TypeError
+  （`docs/rinui-local-patches.md` 已记录，未 fork）。
+
 ## 1.3.0（Remielle）— 2026-12-18
 
 > **正式版**，对照基线 `v1.2.3`。这里汇总 `1.2.4-pre` ～ `1.2.13-pre` 十个预发布验证版

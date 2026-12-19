@@ -16,6 +16,7 @@
 """
 
 import logging
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -26,6 +27,8 @@ logger = logging.getLogger(__name__)
 
 CONF_NAME = "appmodset.conf"
 LEGACY_CHANNEL_NAME = "channel.txt"
+#: 数据目录覆盖文件的标记：带这个标记的文件只按显式出现的键覆盖。
+PARTIAL_MARKER = "# rinlauncher-override-partial"
 
 # 键名与默认值。channel 沿用 updater / 设置页现有的取值。
 DEFAULTS: dict[str, Any] = {
@@ -65,9 +68,9 @@ def _bool_value(raw: str) -> bool | None:
     return None
 
 
-def parse(text: str) -> tuple[dict[str, Any], list[str]]:
-    """解析配置文本，返回 ``(值, 诊断)``；坏行不会抛异常。"""
-    values = dict(DEFAULTS)
+def _parse_explicit(text: str) -> tuple[dict[str, Any], list[str]]:
+    """只返回配置文件里显式写出的键（不补默认值）。"""
+    values: dict[str, Any] = {}
     problems: list[str] = []
     for number, raw_line in enumerate(str(text or "").splitlines(), 1):
         line = raw_line.split("#", 1)[0].strip()
@@ -92,6 +95,14 @@ def parse(text: str) -> tuple[dict[str, Any], list[str]]:
             problems.append(f"第 {number} 行 {key} 只能是 true / false")
             continue
         values[key] = parsed
+    return values, problems
+
+
+def parse(text: str) -> tuple[dict[str, Any], list[str]]:
+    """解析配置文本，返回 ``(值, 诊断)``；坏行不会抛异常。"""
+    explicit, problems = _parse_explicit(text)
+    values = dict(DEFAULTS)
+    values.update(explicit)
     return values, problems
 
 
@@ -162,51 +173,81 @@ def load_effective(root: Path | None = None,
     except OSError:
         pass
     try:
-        override_values, override_problems, _ = load(Path(data_dir))
+        override_text = _read_text(override_path)
     except OSError:
         logger.debug("读取数据目录 appmodset 覆盖失败", exc_info=True)
         return values, problems, path
-    for key in DEFAULTS:
-        if key in override_values:
-            values[key] = override_values[key]
+    override_values, override_problems = _parse_explicit(override_text)
+    # 旧版 update() 从整份模板起写，覆盖文件天然带齐 6 个键，会把安装目录里
+    # 预置的 recovery==true / channel==prerelease 冲回默认值。没有 partial 标记
+    # 且带齐全部键的旧文件只取「与默认值不同」的键；新文件只写显式改过的键。
+    if PARTIAL_MARKER not in override_text and set(override_values) == set(DEFAULTS):
+        override_values = {
+            key: value for key, value in override_values.items()
+            if value != DEFAULTS[key]
+        }
+    values.update(override_values)
     problems.extend(f"用户目录覆盖：{item}" for item in override_problems)
     return values, problems, path
 
 
-def update(root: Path | None, updates: dict[str, Any]) -> bool:
+def _format_value(value: Any) -> str:
+    return ("true" if value else "false") if isinstance(value, bool) else str(value)
+
+
+def update(root: Path | None, updates: dict[str, Any], *,
+           partial: bool = False) -> bool:
     """按行改写配置，保留未知行与用户的注释。
 
     写不进去（例如安装到 ``Program Files``）时返回 False，由调用方决定是否
-    退回到用户数据目录的覆盖文件。
+    退回到用户数据目录的覆盖文件。``partial=True`` 用于数据目录的覆盖文件：
+    只写本次改过的键（带 partial 标记），读取时不会把安装目录里的其它键冲掉。
     """
     base = Path(root) if root is not None else app_root()
     path = base / CONF_NAME
-    try:
-        original = _read_text(path) if path.is_file() else _TEMPLATE
-    except OSError:
-        original = _TEMPLATE
     pending = {key: value for key, value in updates.items() if key in DEFAULTS}
+    try:
+        exists = path.is_file()
+        original = _read_text(path) if exists else ""
+    except OSError:
+        exists = False
+        original = ""
+    if partial:
+        marker = re.search(rf"^{re.escape(PARTIAL_MARKER)}\s*$", original, re.MULTILINE)
+        if not exists:
+            original = f"{PARTIAL_MARKER}\n"
+        elif not marker:
+            # 旧版覆盖文件带整份模板：只保留与默认值不同的键，再叠上本次更新。
+            explicit, _ = _parse_explicit(original)
+            kept = {key: value for key, value in explicit.items()
+                    if value != DEFAULTS[key]}
+            kept.update(pending)
+            pending = kept
+            comments = [
+                line for line in original.splitlines()
+                if "==" not in line and line.strip()
+            ]
+            original = "\n".join([PARTIAL_MARKER, *comments]) + "\n"
+    elif not exists:
+        original = _TEMPLATE
     lines: list[str] = []
     seen: set[str] = set()
     for raw_line in original.splitlines():
         stripped = raw_line.strip()
         key = stripped.split("==", 1)[0].strip() if "==" in stripped else ""
         if key in pending:
-            value = pending[key]
-            if isinstance(value, bool):
-                text = "true" if value else "false"
-            else:
-                text = str(value)
-            lines.append(f"{key}=={text}")
+            lines.append(f"{key}=={_format_value(pending[key])}")
             seen.add(key)
         else:
             lines.append(raw_line)
     for key, value in pending.items():
         if key in seen:
             continue
-        text = ("true" if value else "false") if isinstance(value, bool) else str(value)
-        lines.append(f"{key}=={text}")
-    if not atomic.atomic_write_text(path, "\n".join(lines).rstrip() + "\n"):
+        lines.append(f"{key}=={_format_value(value)}")
+    text = "\n".join(lines).rstrip() + "\n"
+    if partial and PARTIAL_MARKER not in text:
+        text = f"{PARTIAL_MARKER}\n{text}"
+    if not atomic.atomic_write_text(path, text):
         logger.warning("无法写入 %s", path)
         return False
     return True

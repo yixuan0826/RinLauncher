@@ -57,13 +57,17 @@ Window {
 
     function accept() {
         hide()
-        if (callback) {
-            callback()
+        var action = callback
+        // 回调持有页面的闭包；确认框是常驻对象，用完要放掉，别让旧页面被它拽住。
+        callback = null
+        if (action) {
+            action()
         }
     }
 
     function reject() {
         hide()
+        callback = null
     }
 
     function ask(text, action, options) {

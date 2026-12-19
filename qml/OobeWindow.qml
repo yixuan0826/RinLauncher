@@ -38,12 +38,28 @@ FluentWindowBase {
         }
     }
 
+    property string appliedThemeMode: ""
+
     function applyThemeSetting() {
         if (typeof ConfigManager === "undefined" || !ConfigManager) return
         var mode = String(ConfigManager.getSettings().theme || "system")
+        if (mode === appliedThemeMode) return
+        appliedThemeMode = mode
         Theme.setTheme(mode === "light" ? Theme.mode.Light
                       : mode === "dark" ? Theme.mode.Dark
                       : Theme.mode.Auto)
+    }
+
+    // 重置到第一步并重读配置：main.py 的 show_oobe() 复用常驻窗口，关掉再打开时
+    // 不能停在上次的 step 和旧表单快照上。
+    function reset() {
+        if (typeof ConfigManager === "undefined" || !ConfigManager) return
+        step = 0
+        model = ConfigManager.getSettings()
+        reloadControls()
+        applyAccentColor()
+        appliedThemeMode = ""
+        applyThemeSetting()
     }
 
     property bool materialFallback: false
@@ -67,18 +83,22 @@ FluentWindowBase {
         minimizeSwitch.checked = model.startMinimized === true
         arrowSwitch.checked = model.shortcutArrowGlobal !== false
         traySwitch.checked = model.showTray !== false
-        hotkeyField.value = model.globalHotkey || "Ctrl+Space"
+        // 用户明确留空热键（关闭热键）时保持空串，别再塞回默认组合键。
+        hotkeyField.value = model.globalHotkey !== undefined
+            && model.globalHotkey !== null
+            ? String(model.globalHotkey) : "Ctrl+Space"
         antivirusSwitch.checked = model.antivirusRestart === true
         pendingMode = model.compactMode === "mini" ? "mini" : "normal"
         modeCombo.currentIndex = pendingMode === "mini" ? 1 : 0
         startupSwitch.checked = (model.startupMode || "off") !== "off"
     }
 
-    Component.onCompleted: {
-        applyAccentColor()
-        applyThemeSetting()
-        model = ConfigManager.getSettings()
-        reloadControls()
+    Component.onCompleted: reset()
+
+    onVisibleChanged: {
+        if (visible) {
+            reset()
+        }
     }
 
     // 确认弹窗是独立顶层窗口，不能进窗口的 content（那是 Item 列表），用属性承载。
@@ -93,7 +113,9 @@ FluentWindowBase {
 
     onClosing: function (close) {
         close.accepted = false
-        // 关窗不等于完成：用户可以从设置里再次打开，first-run 仍然保留。
+        // 关窗不等于完成：主题下拉只是即时预览、没落盘，关掉时要还原成配置里的主题。
+        oobe.appliedThemeMode = ""
+        oobe.applyThemeSetting()
         oobe.closeRequested()
     }
 
@@ -173,11 +195,7 @@ FluentWindowBase {
                         Layout.fillWidth: true
                         spacing: 4
 
-                        Text {
-                            typography: Typography.TitleLarge
-                            color: Theme.currentTheme.colors.textColor
-                            text: qsTr("欢迎使用 Rin Launcher")
-                        }
+                        // 窗口 TitleBar 已经写着「欢迎使用 Rin Launcher」，页内不再重复大标题。
                         Text {
                             Layout.fillWidth: true
                             wrapMode: Text.Wrap

@@ -33,16 +33,44 @@ ColumnLayout {
     Layout.fillWidth: true
     spacing: 12
 
+    // 下拉框的 currentIndex 不用声明式绑定：用户一选就会把绑定写掉，之后
+    // 外部（打开另一个槽位 / 选盘 / 选文件）改值时不刷新。统一用信号回写。
+    function driveIndex() {
+        var target = String(root.path || "").toLowerCase()
+        for (var i = 0; i < root.drives.length; ++i) {
+            if (String(root.drives[i].path || "").toLowerCase() === target) {
+                return i
+            }
+        }
+        return -1
+    }
+
+    function syncCombos() {
+        toolCombo.currentIndex = Math.max(0, root.toolKeys.indexOf(root.toolKey))
+        pathTypeCombo.currentIndex = root.pathType === "file" ? 1 : 0
+        driveCombo.currentIndex = root.driveIndex()
+        if (!pathField.activeFocus && pathField.text !== root.path) {
+            pathField.text = root.path
+        }
+    }
+
+    onToolKeyChanged: syncCombos()
+    onToolKeysChanged: syncCombos()
+    onPathTypeChanged: syncCombos()
+    onPathChanged: syncCombos()
+    onDrivesChanged: syncCombos()
+    Component.onCompleted: syncCombos()
+
     // ── 内置功能 ──
     FormRow {
         visible: root.kind === "tool"
         label: qsTr("功能")
         description: qsTr("小窗自带的功能")
         RinComboBox {
+            id: toolCombo
             Layout.fillWidth: true
             Layout.maximumWidth: 320
             model: root.toolNames
-            currentIndex: Math.max(0, root.toolKeys.indexOf(root.toolKey))
             onActivated: function (index) {
                 root.toolKey = root.toolKeys[index] || ""
             }
@@ -54,9 +82,9 @@ ColumnLayout {
         visible: root.kind === "path"
         label: qsTr("位置类型")
         RinComboBox {
+            id: pathTypeCombo
             Layout.preferredWidth: 180
             model: [qsTr("磁盘"), qsTr("文件位置")]
-            currentIndex: root.pathType === "file" ? 1 : 0
             onActivated: function (index) {
                 root.pathType = index === 1 ? "file" : "disk"
             }
@@ -68,11 +96,14 @@ ColumnLayout {
         label: qsTr("磁盘")
         description: qsTr("把卡片固定到某块盘；小窗显示卷标")
         RinComboBox {
+            id: driveCombo
             Layout.fillWidth: true
             Layout.maximumWidth: 320
             model: root.driveLabels
             onActivated: function (index) {
-                root.path = root.drives[index].path
+                if (index >= 0 && index < root.drives.length) {
+                    root.path = root.drives[index].path
+                }
             }
         }
         ToolButton {
@@ -93,10 +124,14 @@ ColumnLayout {
         label: qsTr("文件位置")
         description: qsTr("点开时打开所在目录并选中文件")
         AppTextField {
+            id: pathField
             Layout.fillWidth: true
             placeholderText: qsTr("例如 C:\\Tools\\notes.txt")
-            text: root.path
-            onTextChanged: root.path = text
+            onTextChanged: {
+                if (root.path !== text) {
+                    root.path = text
+                }
+            }
         }
         ToolButton {
             icon.name: "ic_fluent_document_20_regular"

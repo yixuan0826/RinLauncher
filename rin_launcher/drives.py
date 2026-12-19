@@ -20,7 +20,9 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 _USB_NAME_CACHE: tuple[float, dict[str, str]] | None = None
-_USB_NAME_TTL = 5.0
+_USB_NAME_TTL = 30.0
+#: 结果为空时缓存更久：没有 U 盘 / 读不到型号时不必反复起 PowerShell 问 CIM。
+_USB_NAME_EMPTY_TTL = 120.0
 
 DRIVE_KIND_LABELS: dict[str, str] = {
     "removable": "可移动磁盘", "fixed": "本地磁盘", "network": "网络位置",
@@ -76,9 +78,11 @@ def drive_details(path: Path) -> dict[str, Any]:
                 ctypes.c_wchar_p(root)))
         except Exception:
             logger.debug("Cannot read drive type of %s", root, exc_info=True)
+    # 网络盘与光驱读卷标容易卡在 SMB / 无介质上；只给本地盘取卷标。
+    label = volume_label(root) if kind in ("fixed", "removable", "ramdisk") else ""
     return {
         "root": root,
-        "label": volume_label(root),
+        "label": label,
         "kind": kind,
         "kindLabel": DRIVE_KIND_LABELS.get(kind, ""),
     }
@@ -187,6 +191,29 @@ def _run_powershell(script: str, timeout: float = 6.0) -> str:
         return ""
 
 
+def _has_removable_drive() -> bool:
+    """当前是否至少有一个可移动盘符（只用 kernel32，毫秒级）。"""
+    if sys.platform != "win32":
+        return False
+    try:
+        import ctypes
+
+        kernel32 = ctypes.windll.kernel32
+        mask = kernel32.GetLogicalDrives()
+    except Exception:
+        return False
+    for index in range(26):
+        if not mask & (1 << index):
+            continue
+        root = f"{chr(ord('A') + index)}:\\"
+        try:
+            if kernel32.GetDriveTypeW(ctypes.c_wchar_p(root)) == 2:
+                return True
+        except Exception:
+            continue
+    return False
+
+
 def usb_device_names() -> dict[str, str]:
     """盘符（``E:``）→ USB 设备型号（如 ``TransMemory``）。
 
@@ -197,14 +224,21 @@ def usb_device_names() -> dict[str, str]:
     if sys.platform != "win32":
         return {}
     now = time.monotonic()
-    if _USB_NAME_CACHE and now - _USB_NAME_CACHE[0] < _USB_NAME_TTL:
-        return dict(_USB_NAME_CACHE[1])
+    if _USB_NAME_CACHE:
+        age = now - _USB_NAME_CACHE[0]
+        ttl = _USB_NAME_TTL if _USB_NAME_CACHE[1] else _USB_NAME_EMPTY_TTL
+        if age < ttl:
+            return dict(_USB_NAME_CACHE[1])
     # 先走原生 IOCTL（毫秒级）；个别驱动不实现 StorageDeviceProperty 时才回退
     # 到 PowerShell/CIM。
     native = _native_usb_names()
     if native:
         _USB_NAME_CACHE = (now, native)
         return dict(native)
+    # 没有可移动盘时 CIM 结果必然是空的：直接缓存空表，别每 5 秒起一个 PowerShell。
+    if not _has_removable_drive():
+        _USB_NAME_CACHE = (now, {})
+        return {}
     script = (
         "$rows = Get-CimInstance Win32_DiskDrive | "
         "Where-Object { $_.InterfaceType -eq 'USB' } | ForEach-Object { "

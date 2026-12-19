@@ -36,7 +36,7 @@ Frame {
                 Layout.fillWidth: true
                 wrapMode: Text.NoWrap
                 elide: Text.ElideRight
-                font.bold: true
+                font.weight: 630
                 color: Theme.currentTheme.colors.textColor
                 text: root.previewTitle
             }

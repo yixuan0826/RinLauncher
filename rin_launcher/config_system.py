@@ -30,6 +30,11 @@ from rin_launcher.system_theme import read_system_accent_color
 
 logger = logging.getLogger(__name__)
 
+#: updates/ 里不能当临时文件清掉的条目：修复包源与待安装 / 安装中状态。
+PROTECTED_UPDATE_FILES = frozenset({
+    "repair-next.zip", "pending-install.json", "update-in-progress.json",
+})
+
 
 
 class SystemMixin:
@@ -86,7 +91,7 @@ class SystemMixin:
         ok = app_mode.mark_first_run_done(self.app_mode_path.parent)
         if not ok:
             # 安装目录不可写：退到用户数据目录的一份覆盖配置，下次启动仍然生效。
-            ok = app_mode.update(self.config_dir, {"first-run": False})
+            ok = app_mode.update(self.config_dir, {"first-run": False}, partial=True)
         if ok:
             self._app_mode_values["first-run"] = False
             self.showToast.emit("首次设置已完成", "success")
@@ -121,6 +126,9 @@ class SystemMixin:
         """只重置设置与通知开关，保留启动台槽位、图标与备份。"""
         self._create_backup(manual=True, silent=True)
         self._config["settings"] = dict(DEFAULT_SETTINGS)
+        # channel 由 appmodset.conf 决定，重置后也不能把界面通道改回 stable。
+        self._config["settings"]["updateChannel"] = app_mode.effective_mode(
+            self._app_mode_values).channel
         self._config["notifications"] = notifications.defaults()
         saved = self.save(changed="settings")
         if saved:
@@ -145,6 +153,10 @@ class SystemMixin:
                 logger.debug("无法清理历史回滚包 %s", legacy, exc_info=True)
         if updates_dir.is_dir():
             for path in sorted(updates_dir.iterdir()):
+                # 这些是更新 / 修复流程的运行期状态，删掉会丢修复包或下一次启动的
+                # 待安装记录（AGENTS 硬约束 8）。
+                if path.name in PROTECTED_UPDATE_FILES:
+                    continue
                 try:
                     if path.is_dir():
                         size = sum(item.stat().st_size
@@ -244,7 +256,10 @@ class SystemMixin:
     def resetToDefaults(self) -> bool:
         """清空全部配置；先备份，再把热键 / 托盘 / 启动项等副作用收回默认。"""
         self._create_backup(manual=True, silent=True)
-        if not self.save(_default_config(), changed="all"):
+        config = _default_config()
+        config["settings"]["updateChannel"] = app_mode.effective_mode(
+            self._app_mode_values).channel
+        if not self.save(config, changed="all"):
             self.showToast.emit("重置失败，原配置未改动", "error")
             return False
         self.notificationsChanged.emit()
@@ -281,7 +296,7 @@ class SystemMixin:
         if not ok:
             override_dir = self.config_dir
             if override_dir.resolve() != self.app_mode_path.parent.resolve():
-                ok = app_mode.update(override_dir, updates)
+                ok = app_mode.update(override_dir, updates, partial=True)
         if ok:
             self._app_mode_values.update(updates)
         return ok

@@ -12,6 +12,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -49,6 +50,80 @@ try:
 except Exception:  # 路径异常不该拖垮整个启动
     _ADOPTED_EXECUTABLE = None
 
+def _try_early_cli() -> int | None:
+    """处理隐藏命令行入口；命中则不进 Qt / RinUI。
+
+    --guard360 会常驻整个主进程生命周期：先导入 Qt + RinUI 会让这个隐藏的
+    监护进程白占上百 MB 内存。--runtime-info / --set-startup-mode / --quit
+    也在这之前返回。
+    """
+    args = [str(item) for item in sys.argv[1:]]
+    for arg in args:
+        if arg.startswith("--runtime-info"):
+            from rin_launcher import __version__
+            _, _, raw_path = arg.partition("=")
+            payload = runtime.describe()
+            payload["version"] = __version__
+            text = json.dumps(payload, ensure_ascii=False, indent=2)
+            if raw_path:
+                try:
+                    Path(raw_path).write_text(text, encoding="utf-8")
+                except OSError as exc:
+                    print(f"cannot write runtime info: {exc}", file=sys.stderr)
+                    return 1
+            else:
+                print(text)
+            return 0
+    for arg in args:
+        if arg.startswith("--guard360="):
+            from rin_launcher.antivirus_guard import run_guard
+
+            try:
+                target_pid = int(arg.split("=", 1)[1].strip())
+            except ValueError:
+                return 2
+            config_dir = None
+            for other in args:
+                if other.startswith("--config-dir="):
+                    config_dir = Path(other.split("=", 1)[1]).expanduser()
+            if config_dir is None:
+                override = os.environ.get("RINLAUNCHER_CONFIG_DIR", "").strip()
+                if override:
+                    config_dir = Path(override).expanduser()
+                elif runtime.is_frozen() and (runtime.app_dir() / "data").is_dir():
+                    config_dir = runtime.app_dir() / "data"
+                else:
+                    roaming = os.environ.get("APPDATA", "").strip()
+                    base = Path(roaming) if roaming else Path.home() / "AppData" / "Roaming"
+                    config_dir = base / "RinLauncher"
+            return run_guard(target_pid, config_dir)
+    for arg in args:
+        if arg.startswith("--set-startup-mode="):
+            from rin_launcher.autostart import apply_startup_mode
+
+            mode = arg.split("=", 1)[1].strip()
+            return 0 if apply_startup_mode(mode) else 1
+    if "--quit" in args:
+        from PySide6.QtCore import QCoreApplication
+
+        from rin_launcher.single_instance import notify_running_instance
+
+        QCoreApplication.instance() or QCoreApplication(sys.argv)
+        notify_running_instance("quit")
+        return 0
+    return None
+
+
+_EARLY_CLI = _try_early_cli()
+if _EARLY_CLI is not None:
+    raise SystemExit(_EARLY_CLI)
+
+# 日志文件要等 ConfigManager 读完配置才能按用户目录 / 级别落位；在那之前先把
+# 日志缓冲在内存里（配置损坏恢复等警告都在这一段），setup 时再一并写进文件。
+from rin_launcher import logging_setup as _bootstrap_logging  # noqa: E402
+
+_bootstrap_logging.install_bootstrap()
+
 PROJECT_ROOT = runtime.bundle_root()
 COMPACT_ENTRY = PROJECT_ROOT / "qml" / "CompactWindow.qml"
 EDITOR_ENTRY = PROJECT_ROOT / "qml" / "LauncherEditorWindow.qml"
@@ -66,7 +141,7 @@ from RinUI import RinUIWindow
 from RinUI.core import BackdropEffect, is_windows
 from RinUI.core.config import RinConfig, init_config, is_win11
 
-from rin_launcher import __version__, antivirus_guard, atomic, effects, logging_setup, memory
+from rin_launcher import __version__, antivirus_guard, atomic, effects, logging_setup
 from rin_launcher.action_executor import ActionExecutor
 from rin_launcher.config_manager import ConfigManager
 from rin_launcher.hotkey import GlobalHotkey
@@ -135,6 +210,9 @@ class Launcher:
         self._av_guard_started = False
         self._av_guard_proc = None
         self._av_timer = None
+        # 360 检测放到后台线程，定时器只读结果；避免每 3 秒在主线程全量枚举进程。
+        self._av_detect_running = False
+        self._av_detect_found = False
         self.hotkey = GlobalHotkey()
         # 系统控制（音量 / Wi-Fi / 移动热点），小窗底部那排卡片用。
         self.system_controls = SystemControls()
@@ -353,7 +431,7 @@ class Launcher:
     # Window creation
     # ------------------------------------------------------------------
     def _create_window(self, entry: Path) -> RinUIWindow | None:
-        """创建一个独立 QML 引擎的窗口，并注入所有后端对象。"""
+        """创建一个窗口（三个窗口共享同一个 QML 引擎），并注入所有后端对象。"""
         if not entry.is_file():
             logger.error("QML entry point is missing: %s", entry)
             return None
@@ -830,7 +908,8 @@ class Launcher:
     def _spawn_antivirus_guard(self) -> None:
         if self._av_guard_proc is not None and self._av_guard_proc.poll() is None:
             return
-        command, cwd = antivirus_guard.guard_command(os.getpid())
+        command, cwd = antivirus_guard.guard_command(
+            os.getpid(), self.config_manager.config_dir)
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         try:
             self._av_guard_proc = subprocess.Popen(
@@ -863,20 +942,36 @@ class Launcher:
             self._spawn_antivirus_guard()
 
     def _poll_antivirus_guard(self) -> None:
-        """检测到 360 在运行且开关为关时自动打开开关并写回配置。"""
+        """检测到 360 在运行且开关为关时自动打开开关并写回配置。
+
+        进程枚举（每个 PID 一次 OpenProcess）放在后台线程里跑，定时器只读结果；
+        否则设置关着时主线程每 3 秒就要卡一下。
+        """
         if not self._av_guard_started:
             return
         if self.config_manager.antivirus_manual_off:
             return
         if bool(self.config_manager.config["settings"].get(antivirus_guard.SETTING_KEY)):
             return
-        try:
-            if antivirus_guard.is_360_running():
-                self.config_manager.updateSettings(
-                    {antivirus_guard.SETTING_KEY: True})
-                logger.info("检测到 360 安全软件在运行，已自动打开 360 兼容重启开关")
-        except Exception:
-            logger.debug("360 检测失败", exc_info=True)
+        if self._av_detect_found:
+            self._av_detect_found = False
+            self.config_manager.updateSettings({antivirus_guard.SETTING_KEY: True})
+            logger.info("检测到 360 安全软件在运行，已自动打开 360 兼容重启开关")
+            return
+        if self._av_detect_running:
+            return
+        self._av_detect_running = True
+
+        def work() -> None:
+            try:
+                found = bool(antivirus_guard.is_360_running())
+            except Exception:
+                logger.debug("360 检测失败", exc_info=True)
+                found = False
+            self._av_detect_found = found
+            self._av_detect_running = False
+
+        threading.Thread(target=work, name="rin-av-detect", daemon=True).start()
 
     def hide_compact(self) -> None:
         if self.compact is not None and self.compact.root_window is not None:
@@ -971,27 +1066,10 @@ class Launcher:
         """编辑 / 设置窗口的关闭按钮只收起自己 —— 小窗还在，程序不退出。"""
         if window.root_window is not None:
             window.root_window.hide()
-        # 页面对象树销毁后系统堆不一定马上归还工作集页，关窗后整理一次。
-        memory.trim_working_set()
         if (not self.tray.started and not self._visible(self.compact)
                 and not self._visible(self.editor) and not self._visible(self.settings)
                 and not self._visible(self.recovery) and not self._visible(self.oobe)):
             self.quit()
-
-    @staticmethod
-    def _prefetch_os_caption() -> None:
-        """后台预热「关于」页要用的 Windows 版本名（进程内只查一次）。"""
-        import threading
-
-        from rin_launcher import build_info
-
-        def work() -> None:
-            try:
-                build_info.windows_version_string()
-            except Exception:
-                logger.debug("OS caption prefetch failed", exc_info=True)
-
-        threading.Thread(target=work, name="rin-os-caption", daemon=True).start()
 
     def _auto_check_updates(self) -> None:
         if self.config_manager.config["settings"].get("autoCheckUpdates", True):
@@ -1037,6 +1115,7 @@ class Launcher:
         if self._av_timer is not None:
             self._av_timer.stop()
         self._stop_antivirus_guard()
+        self.key_recorder.stop()
         self.hotkey.unregister()
         self.tray.stop()
         self.system_controls.stop()
@@ -1077,9 +1156,6 @@ class Launcher:
             QTimer.singleShot(2500, self.config_manager.startWatching)
             QTimer.singleShot(6000, self.config_manager._start_startup_prefetch)
             QTimer.singleShot(8000, self._auto_check_updates)
-            # 关于页的系统版本（WMI caption）走一次 PowerShell 子进程：放到
-            # 后台线程预热，别在用户第一次切到「关于」时同步等它，更别每次都跑。
-            QTimer.singleShot(9000, self._prefetch_os_caption)
             # 编辑 / 设置窗口现在共享 QML 引擎，但首次创建仍要走一遍实例化
             # （本机 offscreen 实测：编辑 840 ms、设置 310 ms）。首帧之后错开
             # 建好再 hide()，用户点「设置」时就只剩 show()。
@@ -1096,54 +1172,9 @@ class Launcher:
 
 
 def main() -> int:
+    # 隐藏入口（--runtime-info / --guard360 / --set-startup-mode / --quit）在模块
+    # 顶部 _try_early_cli() 里、导入 Qt 与 RinUI 之前就已经处理并退出。
     _install_crash_handler()
-    # 隐藏的诊断入口：把运行期路径写成 JSON，CI 用它确认冻结包的
-    # sys.executable / launchTarget 都指向 RinLauncher.exe。
-    for arg in sys.argv[1:]:
-        if arg.startswith("--runtime-info"):
-            _, _, raw_path = arg.partition("=")
-            payload = runtime.describe()
-            payload["version"] = __version__
-            text = json.dumps(payload, ensure_ascii=False, indent=2)
-            if raw_path:
-                try:
-                    Path(raw_path).write_text(text, encoding="utf-8")
-                except OSError as exc:
-                    print(f"cannot write runtime info: {exc}", file=sys.stderr)
-                    return 1
-            else:
-                print(text)
-            return 0
-    # 隐藏的 360 监护入口：主实例首帧后拉起，每 3 秒检查 360 是否在之后启动，
-    # 触发时完全退出主实例并重新拉起新实例（见 rin_launcher/antivirus_guard.py）。
-    for arg in sys.argv[1:]:
-        if arg.startswith("--guard360="):
-            from rin_launcher.antivirus_guard import run_guard
-            from rin_launcher.config_manager import peek_config_dir
-
-            try:
-                target_pid = int(arg.split("=", 1)[1].strip())
-            except ValueError:
-                return 2
-            return run_guard(target_pid, peek_config_dir())
-    # 隐藏的辅助入口：三态启动方式里的任务计划重活在提权进程里干完就退，
-    # 完全不进 Qt、不抢单实例锁（见 rin_launcher/autostart.py）。
-    for arg in sys.argv[1:]:
-        if arg.startswith("--set-startup-mode="):
-            from rin_launcher.autostart import apply_startup_mode
-
-            mode = arg.split("=", 1)[1].strip()
-            return 0 if apply_startup_mode(mode) else 1
-
-    # 安装 / 升级 / 卸载前的优雅退出入口。只建 QCoreApplication，不加载 QML、
-    # 不抢单实例锁；没有实例在跑时同样返回 0（调用方无需区分）。
-    if "--quit" in sys.argv[1:]:
-        from PySide6.QtCore import QCoreApplication
-
-        QCoreApplication.instance() or QCoreApplication(sys.argv)
-        notify_running_instance("quit")
-        return 0
-
     app = QApplication(sys.argv)
     app.setApplicationName("Rin Launcher")
     app.setApplicationVersion(__version__)

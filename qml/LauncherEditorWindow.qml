@@ -29,8 +29,13 @@ FluentWindowBase {
     property var pendingEdit: null
 
     onPendingEditChanged: editorWindow.dispatchPendingEdit()
-    // 窗口重新显示时可能刚点了另一格，补一次转交。
-    onVisibleChanged: Qt.callLater(editorWindow.dispatchPendingEdit)
+    // 窗口重新显示时可能刚点了另一格，补一次转交；隐藏时顺手停掉按键录制。
+    onVisibleChanged: {
+        if (!visible && typeof KeyRecorder !== "undefined" && KeyRecorder) {
+            KeyRecorder.stop()
+        }
+        Qt.callLater(editorWindow.dispatchPendingEdit)
+    }
 
     function dispatchPendingEdit() {
         if (!pendingEdit) {
@@ -54,11 +59,17 @@ FluentWindowBase {
         }
     }
 
+    property string appliedThemeMode: ""
+
     function applyThemeSetting() {
         if (typeof ConfigManager === "undefined" || !ConfigManager) {
             return
         }
         var mode = String(ConfigManager.getSettings().theme || "system")
+        if (mode === appliedThemeMode) {
+            return
+        }
+        appliedThemeMode = mode
         Theme.setTheme(mode === "light" ? Theme.mode.Light
                       : mode === "dark" ? Theme.mode.Dark
                       : Theme.mode.Auto)
@@ -77,6 +88,10 @@ FluentWindowBase {
 
     onClosing: function (close) {
         close.accepted = false
+        // 关窗只是 hide()，编辑页对象树还活着；正在录制的话要主动停掉全局键盘监听。
+        if (typeof KeyRecorder !== "undefined" && KeyRecorder) {
+            KeyRecorder.stop()
+        }
         editorWindow.closeRequested()
     }
 

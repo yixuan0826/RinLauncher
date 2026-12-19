@@ -74,7 +74,7 @@ Item {
                                 Repeater {
                                     model: pageRoot.channels
 
-                                    delegate: CheckBox {
+                                    delegate: AppCheckBox {
                                         required property var modelData
 
                                         // Windows 通知在非 Windows 上不可用。
@@ -85,8 +85,10 @@ Item {
                                             var values = row.modelData.channels || {}
                                             return values[modelData.key] === true
                                         }
-                                        onToggled: ConfigManager.setNotificationChannel(
-                                            row.modelData.key, modelData.key, checked)
+                                        onToggled: function (value) {
+                                            ConfigManager.setNotificationChannel(
+                                                row.modelData.key, modelData.key, value)
+                                        }
                                     }
                                 }
 

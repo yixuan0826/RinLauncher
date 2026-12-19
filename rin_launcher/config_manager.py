@@ -75,7 +75,30 @@ from rin_launcher.system_theme import read_system_accent_color
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_CONFIG_DIR = Path.home() / "AppData" / "Roaming" / "RinLauncher"
+def _default_config_dir() -> Path:
+    """用户配置目录：优先 %APPDATA%（漫游目录被企业重定向时也能跟着走）。"""
+    roaming = os.environ.get("APPDATA", "").strip()
+    base = Path(roaming) if roaming else Path.home() / "AppData" / "Roaming"
+    return base / "RinLauncher"
+
+
+DEFAULT_CONFIG_DIR = _default_config_dir()
+
+
+def _normalize_bool(value: Any, default: bool) -> bool:
+    """YAML 里写成字符串的布尔值（"false"）不能被 bool() 当成 True。"""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        text = value.strip().lower()
+        if text == "true":
+            return True
+        if text == "false":
+            return False
+        return default
+    if isinstance(value, (int, float)):
+        return bool(value)
+    return default
 ASSETS_DIR = runtime.bundle_root() / "assets"
 BUNDLED_ICON_DIR = ASSETS_DIR / "icons" / "lawnicons"
 LICENSE_DIR = ASSETS_DIR / "licenses"
@@ -323,7 +346,7 @@ class ConfigManager(BackupMixin, NotifyMixin, ThumbsMixin, LauncherMixin, System
     # The window / tray / hotkey owner listens to these and applies the change.
     hotkeyChanged = Signal(str)
     trayEnabledChanged = Signal(bool)
-    # 强调色：三个窗口是独立 QML 引擎，靠这个信号让每个引擎各自更新 Theme。
+    # 强调色：各窗口共用 QML 引擎但仍各自持有 Theme/Utils 绑定，靠这个信号通知更新。
     accentColorChanged = Signal(str)
     # 页面 / 窗口级的请求：QML 侧的页面够不到窗口对象，统一从这里转给 main.py。
     pageRequested = Signal(str)
@@ -396,6 +419,11 @@ class ConfigManager(BackupMixin, NotifyMixin, ThumbsMixin, LauncherMixin, System
         self._app_mode_values = values
         self._app_mode_problems = problems
         self.app_mode_path = path
+        # 恢复类模式（failsafe / recovery）只保留恢复窗口，不跑后台维护：
+        # 缩略图清理与自动备份都不该在这个进程里触发。
+        self._recovery_only = app_mode.effective_mode(values).recovery_only
+        if self._recovery_only:
+            self._prune_timer.stop()
         self._config = self._load()
         # channel 由 appmodset.conf 决定；设置页的旧字段保留但不再覆盖它。
         self._config["settings"]["updateChannel"] = app_mode.effective_mode(values).channel
@@ -430,11 +458,13 @@ class ConfigManager(BackupMixin, NotifyMixin, ThumbsMixin, LauncherMixin, System
         self._auto_backup_start.setSingleShot(True)
         self._auto_backup_start.setInterval(8000)
         self._auto_backup_start.timeout.connect(self._maybe_auto_backup)
-        self._auto_backup_start.start()
+        if not self._recovery_only:
+            self._auto_backup_start.start()
         self._backup_timer = QTimer(self)
         self._backup_timer.setInterval(6 * 60 * 60 * 1000)
         self._backup_timer.timeout.connect(self._maybe_auto_backup)
-        self._backup_timer.start()
+        if not self._recovery_only:
+            self._backup_timer.start()
 
         # 跟随系统强调色：注册表读取很轻，几秒一次就够；变化时通知所有窗口。
         self._last_system_accent = (
@@ -570,7 +600,8 @@ class ConfigManager(BackupMixin, NotifyMixin, ThumbsMixin, LauncherMixin, System
                     "autoBackupEnabled", "autoCheckUpdates",
                     "updateMirrorAuto", "shortcutArrowGlobal", "ecoQosEnabled",
                     "antivirusRestart"):
-            settings[key] = bool(settings.get(key, DEFAULT_SETTINGS.get(key, False)))
+            settings[key] = _normalize_bool(
+                settings.get(key), bool(DEFAULT_SETTINGS.get(key, False)))
         settings["autoBackupKeep"] = _clamp_int(
             settings.get("autoBackupKeep"), 8, 1, 100)
         settings["autoBackupIntervalDays"] = _clamp_int(
@@ -640,7 +671,6 @@ class ConfigManager(BackupMixin, NotifyMixin, ThumbsMixin, LauncherMixin, System
         for key, default in (("compactTransparency", 82),
                              ("miniTransparency", 30)):
             settings[key] = _clamp_int(settings.get(key), default, 0, 90)
-        settings["shortcutArrowGlobal"] = bool(settings.get("shortcutArrowGlobal", True))
         data["settings"] = settings
         # 通知开关：按类别补齐渠道，写坏的键直接忽略（旧配置没有这一段）。
         data["notifications"] = notifications.normalize(data.get("notifications"))
@@ -822,13 +852,6 @@ class ConfigManager(BackupMixin, NotifyMixin, ThumbsMixin, LauncherMixin, System
     def openLogFolder(self) -> None:
         self._reveal(self.log_dir)
 
-    @Slot()
-    def trimWorkingSet(self) -> None:
-        """设置页切页 / 重对话框卸载后，请系统回收本进程的工作集页。"""
-        from rin_launcher import memory
-
-        memory.trim_working_set()
-
     @Slot(result=bool)
     def clearLogs(self) -> bool:
         """删除历史日志（当前正在写的文件会被跳过）。"""
@@ -977,6 +1000,7 @@ class ConfigManager(BackupMixin, NotifyMixin, ThumbsMixin, LauncherMixin, System
             else:
                 settings.pop("accentColor", None)
         previous = self._config["settings"]
+        snapshot = dict(previous)
         old_accent = str(previous.get("accentColor") or "")
         old_mode = str(previous.get("accentColorMode") or "")
         had_antivirus = bool(previous.get("antivirusRestart"))
@@ -987,6 +1011,11 @@ class ConfigManager(BackupMixin, NotifyMixin, ThumbsMixin, LauncherMixin, System
 
         previous.update(settings)
         saved = self.save(changed="settings")
+        if not saved:
+            # 写盘失败时把内存里的配置恢复原样，别让界面与磁盘各说各话。
+            previous.clear()
+            previous.update(snapshot)
+            return False
 
         if saved:
             if "ecoQosEnabled" in settings:
@@ -1017,7 +1046,7 @@ class ConfigManager(BackupMixin, NotifyMixin, ThumbsMixin, LauncherMixin, System
                     self.antivirus_manual_off = True
         return saved
 
-    @Slot(bool)
+    @Slot()
     def _poll_system_accent(self) -> None:
         """只在跟随系统时读注册表；颜色变了就通知界面。"""
         if self._config["settings"].get("accentColorMode", "custom") != "system":
@@ -1046,9 +1075,20 @@ class ConfigManager(BackupMixin, NotifyMixin, ThumbsMixin, LauncherMixin, System
         if needs_admin and not is_admin():
             autostart.spawn_apply_elevated(mode)
             return {"mode": mode, "state": autostart.startup_state(), "pending": True}
-        if not autostart.apply_startup_mode(mode):
-            self.showToast.emit("启动方式调整失败，可以看看日志", "error")
-        return {"mode": mode, "state": autostart.startup_state(), "pending": False}
+
+        # 实际应用会调 schtasks（删除旧任务前还要 force 查询一次）；放后台线程，
+        # 别让点一下「启动方式」卡住界面。
+        def work() -> None:
+            try:
+                if not autostart.apply_startup_mode(mode):
+                    logger.warning("启动方式调整失败: %s", mode)
+                    self.showToast.emit("启动方式调整失败，可以看看日志", "error")
+            except Exception:
+                logger.exception("应用启动方式失败: %s", mode)
+                self.showToast.emit("启动方式调整失败，可以看看日志", "error")
+
+        threading.Thread(target=work, name="rin-startup-mode", daemon=True).start()
+        return {"mode": mode, "state": autostart.startup_state(), "pending": True}
 
     @Slot(result="QVariantMap")
     def getStartupState(self) -> dict[str, Any]:

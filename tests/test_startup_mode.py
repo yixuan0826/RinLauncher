@@ -82,7 +82,7 @@ def test_set_startup_mode_spawns_helper_when_admin_needed(qapp, tmp_path, monkey
     assert manager.config["settings"]["startupMode"] == "admin"
 
 
-def test_set_startup_mode_applies_directly_without_admin(qapp, tmp_path, monkeypatch):
+def test_set_startup_mode_applies_in_background_without_admin(qapp, tmp_path, monkeypatch):
     manager = cm.ConfigManager(config_dir=tmp_path)
     applied = []
     monkeypatch.setattr(cm, "is_admin", lambda: False)
@@ -92,7 +92,12 @@ def test_set_startup_mode_applies_directly_without_admin(qapp, tmp_path, monkeyp
     monkeypatch.setattr(autostart, "startup_state", lambda: "normal")
 
     result = manager.setStartupMode("normal")
-    assert result == {"mode": "normal", "state": "normal", "pending": False}
+    assert result == {"mode": "normal", "state": "normal", "pending": True}
+    for _ in range(100):
+        if applied:
+            break
+        import time
+        time.sleep(0.01)
     assert applied == ["normal"]
 
 

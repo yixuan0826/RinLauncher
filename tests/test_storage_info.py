@@ -62,6 +62,28 @@ def test_missing_path_is_not_silently_replaced(qapp, tmp_path):
     assert info["free"] == ""
 
 
+def test_refresh_storage_info_keeps_unreachable_network_cache(qapp, tmp_path):
+    """2.5 秒轮询刷新只失效本地路径；断网 UNC 的 60 秒负缓存必须保留。"""
+    import time
+
+    manager = ConfigManager(config_dir=tmp_path)
+    try:
+        dead = r"\\deadhost\share"
+        local = str(tmp_path / "local")
+        now = time.monotonic()
+        manager._unreachable_network_paths[dead] = now
+        manager._path_cache[dead] = (now, False, False, 0, 0, 0)
+        manager._path_cache[local] = (now, True, False, 0, 0, 0)
+
+        manager.refreshStorageInfo()
+
+        assert dead in manager._unreachable_network_paths
+        assert dead in manager._path_cache
+        assert local not in manager._path_cache
+    finally:
+        manager.stopWatching()
+
+
 def test_storage_cache_is_dropped_when_path_changes(qapp, tmp_path, monkeypatch):
     labels = {"E:\\": "课件", "D:\\": "资料"}
     monkeypatch.setattr(

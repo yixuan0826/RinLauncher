@@ -35,6 +35,39 @@ def wait(ms: int) -> None:
     loop.exec()
 
 
+def page_ready(settings: Any, object_name: str) -> bool:
+    """NavigationView 的 currentPage 在替换前就更新了，要等 StackView 真的换成目标页。"""
+    expression = QQmlExpression(
+        settings.engine.rootContext(), settings.root_window,
+        "(function () {"
+        " function findStack(item) {"
+        " var kids = item.children || [];"
+        " for (var i = 0; i < kids.length; ++i) {"
+        " var c = kids[i];"
+        " if (c.currentItem !== undefined && c.busy !== undefined) return c;"
+        " var r = findStack(c);"
+        " if (r) return r;"
+        " }"
+        " return null;"
+        " }"
+        " var stack = findStack(navigationView);"
+        " return !!(stack && !stack.busy && stack.currentItem"
+        f" && stack.currentItem.objectName === '{object_name}');"
+        "})()")
+    value = expression.evaluate()
+    return bool(value[0]) if isinstance(value, tuple) else bool(value)
+
+
+def wait_for_page(settings: Any, url_suffix: str, object_name: str,
+                  attempts: int = 40) -> bool:
+    for _ in range(attempts):
+        wait(150)
+        current = str(settings.root_window.property("currentPageUrl") or "")
+        if current.endswith(url_suffix) and page_ready(settings, object_name):
+            return True
+    return False
+
+
 def actual_theme(window: Any) -> str:
     """从窗口引擎里读实际主题；抓图底色要跟着主题走，否则白字会糊在白底上。"""
     expression = QQmlExpression(
@@ -77,25 +110,30 @@ def main() -> int:
         "startMinimized": False,
     })
     # 迷你模式只取前三个固定应用；没有槽位就看不出单行布局。
+    report: dict[str, Any] = {"screenshots": {}, "modes": {}, "failures": []}
+    added: list[str] = []
     for name, target in (("记事本", "notepad.exe"),
                          ("资源管理器", "explorer.exe"),
                          ("计算器", "calc.exe")):
-        cm.addLauncherSlot(0, {
+        ok = cm.addLauncherSlot(0, {
             "kind": "action", "label": name,
             "action": {"type": "file", "target": target},
         })
+        if ok:
+            added.append(name)
+        else:
+            report["failures"].append(f"添加槽位失败: {name}")
+    report["slots_added"] = added
     if not launcher.create_compact_window():
         return 1
     launcher.show_compact()
     wait(900)
     compact = launcher.compact.root_window
-    report: dict[str, Any] = {"screenshots": {}, "modes": {}}
-    # 云母背景在抓图里是透明的：合成底色必须跟主题一致，否则深色主题的浅色文字
-    # 会被糊在默认的浅蓝灰底上，截图根本看不清。
     report["theme"] = actual_theme(launcher.compact)
     backdrop = "#1f1f1f" if report["theme"] == "Dark" else "#f3f3f3"
     report["screenshots"]["normal"] = grab(compact, "normal", backdrop)
-
+    # 云母背景在抓图里是透明的：合成底色必须跟主题一致，否则深色主题的浅色文字
+    # 会被糊在默认的浅蓝灰底上，截图根本看不清。
     cm.updateSettings({"compactMode": "mini"})
     wait(700)
     launcher.show_compact()
@@ -109,11 +147,35 @@ def main() -> int:
     cm.updateSettings({"compactMode": "normal"})
     wait(500)
 
-    # OOBE
+    # OOBE：四步都抓一遍；关掉再打开必须回到第 0 步并重读配置。
     if launcher.show_oobe():
+        oobe = launcher.oobe.root_window
         wait(800)
-        report["screenshots"]["oobe"] = grab(launcher.oobe.root_window, "oobe", backdrop)
-        launcher.oobe.root_window.hide()
+        steps: list[int] = []
+        for step in range(4):
+            oobe.setProperty("step", step)
+            wait(350)
+            steps.append(int(oobe.property("step")))
+            report["screenshots"][f"oobe-step{step}"] = grab(
+                oobe, f"oobe-step{step}", backdrop)
+        report["oobe_steps"] = steps
+        if steps != [0, 1, 2, 3]:
+            report["failures"].append(f"OOBE 步骤切换异常: {steps}")
+        oobe.setProperty("step", 3)
+        oobe.hide()
+        wait(350)
+        if not launcher.show_oobe():
+            report["failures"].append("OOBE 第二次打开失败")
+        else:
+            wait(500)
+            report["oobe_reopen_step"] = int(oobe.property("step"))
+            if report["oobe_reopen_step"] != 0:
+                report["failures"].append(
+                    f"OOBE 重开后没有回到第 0 步: {report['oobe_reopen_step']}")
+            report["screenshots"]["oobe"] = grab(oobe, "oobe", backdrop)
+            oobe.hide()
+    else:
+        report["failures"].append("OOBE 窗口打开失败")
 
     # 个性化页
     if launcher.ensure_settings_window():
@@ -122,18 +184,21 @@ def main() -> int:
         page = launcher.settings.root_window.findChild(QObject, "settingsPage")
         if page is not None:
             page.setProperty("currentIndex", 1)
-            # 切页是异步的：写 currentIndex 只让左侧高亮变，NavigationView 的内容
-            # 还在 push，等固定时长会拍到上一页（通用页）。等它真的切过去再抓。
-            for _ in range(30):
-                wait(200)
-                current = str(launcher.settings.root_window.property("currentPageUrl") or "")
-                if current.endswith("PersonalizationPage.qml"):
-                    break
+            # 切页是异步的：currentPageUrl 在 StackView.replace 之前就更新了，
+            # 要等 StackView.currentItem 真换成目标页（与 verify_ui 同一套判断）。
+            if not wait_for_page(launcher.settings, "PersonalizationPage.qml",
+                                 "PersonalizationPage"):
+                report["failures"].append("个性化页切页超时")
             wait(350)
             report["screenshots"]["personalization"] = grab(
                 launcher.settings.root_window, "personalization", backdrop)
+        else:
+            report["failures"].append("找不到 settingsPage 代理对象")
         launcher.settings.root_window.hide()
+    else:
+        report["failures"].append("设置窗口创建失败")
 
+    report["ok"] = not report["failures"]
     (OUTPUT / "report.json").write_text(
         json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps(report, ensure_ascii=False, indent=2))
@@ -144,7 +209,7 @@ def main() -> int:
     # 会把退出码带成 0xC0000409。报告已经落盘，直接结束进程。
     import os
 
-    os._exit(0)
+    os._exit(0 if report["ok"] else 1)
 
 
 if __name__ == "__main__":

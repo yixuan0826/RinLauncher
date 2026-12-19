@@ -69,11 +69,17 @@ FluentWindow {
         }
     }
 
+    property string appliedThemeMode: ""
+
     function applyThemeSetting() {
         if (typeof ConfigManager === "undefined" || !ConfigManager) {
             return
         }
         var mode = String(ConfigManager.getSettings().theme || "system")
+        if (mode === appliedThemeMode) {
+            return
+        }
+        appliedThemeMode = mode
         Theme.setTheme(mode === "light" ? Theme.mode.Light
                       : mode === "dark" ? Theme.mode.Dark
                       : Theme.mode.Auto)
@@ -98,9 +104,42 @@ FluentWindow {
         }
     }
 
+    // NavigationView 没有暴露 currentItem，要沿它的子项找到内部的 StackView。
+    function findStackView(item) {
+        var kids = item.children || []
+        for (var i = 0; i < kids.length; ++i) {
+            var child = kids[i]
+            if (child.currentItem !== undefined && child.busy !== undefined
+                    && child.depth !== undefined && child.push !== undefined) {
+                return child
+            }
+            var found = findStackView(child)
+            if (found) {
+                return found
+            }
+        }
+        return null
+    }
+
+    // RinUI 的 StackView.replace 默认要播 420ms 的淡入 + 位移，切页时白白多等一拍。
+    // 设置页靠左侧高亮指示当前页，不需要这段过场，用空 Transition 直接替换。
+    function disablePageTransitions() {
+        var stack = findStackView(navigationView)
+        if (!stack) {
+            return
+        }
+        var enter = Qt.createQmlObject("import QtQuick 2.15; Transition {}", stack,
+                                       "settingsReplaceEnter")
+        var exit = Qt.createQmlObject("import QtQuick 2.15; Transition {}", stack,
+                                      "settingsReplaceExit")
+        stack.replaceEnter = enter
+        stack.replaceExit = exit
+    }
+
     // 刷新当前页：页面外层是 SettingsPageFrame，它再把 reload 转给真正的分类页。
     function reloadCurrentPage() {
-        var item = navigationView.currentItem
+        var stack = findStackView(navigationView)
+        var item = stack ? stack.currentItem : null
         if (item && typeof item.reload === "function") {
             item.reload()
         }
@@ -133,6 +172,7 @@ FluentWindow {
         if (Utils.animationSpeedMiddle > 200) {
             Utils.animationSpeedMiddle = 200
         }
+        disablePageTransitions()
         disableNavigationBackdrop(settingsWindow.navigationView.navigationBar)
         applyAccentColor()
         applyThemeSetting()
@@ -142,6 +182,10 @@ FluentWindow {
 
     onClosing: function (close) {
         close.accepted = false
+        // 关窗前把可能开着的独立确认窗口收掉，免得上一次的回调残留。
+        if (SettingsStore.confirmDialog) {
+            SettingsStore.confirmDialog.reject()
+        }
         // 分类页的改动先攒在 SettingsStore.pending 里，关窗前必须落盘。
         SettingsStore.flush()
         settingsWindow.closeRequested()
@@ -201,20 +245,6 @@ FluentWindow {
         target: settingsWindow.navigationView
         function onPageChanged() {
             settingsWindow.syncIndexFromPage()
-            trimTimer.restart()
-        }
-    }
-
-    // 切页会销毁上一页整棵 QML 对象树、重建下一页；Windows 堆不一定会马上把空闲
-    // 工作集页还给系统。等切页动画安静下来后让后端整理一次。
-    Timer {
-        id: trimTimer
-        interval: 900
-        repeat: false
-        onTriggered: {
-            if (typeof ConfigManager !== "undefined" && ConfigManager) {
-                ConfigManager.trimWorkingSet()
-            }
         }
     }
 

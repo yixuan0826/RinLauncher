@@ -2,6 +2,8 @@ import QtQuick 2.15
 import QtQuick.Layouts 2.15
 import RinUI
 
+import "../pages"
+
 // NavigationView 里一页设置的外框：顶部标题 + 下面接分类页。
 //
 // 标题与分类页内部的 Flickable 用同一套宽度公式，否则标题会比卡片偏 8 px。
@@ -46,11 +48,19 @@ Item {
     }
 
     // 状态层重读配置后由窗口调这里，转给里面那一页。
+    // 回填控件时把 syncing 置真：分类页里的 Switch/ComboBox 被赋默认值时会触发
+    // onCheckedChanged/onActivated 之类的处理器，不挡住就会把旧值/默认值写回配置。
     function reload() {
         for (var i = 0; i < slot.children.length; ++i) {
             var child = slot.children[i]
             if (child && typeof child.reload === "function") {
-                child.reload()
+                var wasSyncing = SettingsStore.syncing
+                SettingsStore.syncing = true
+                try {
+                    child.reload()
+                } finally {
+                    SettingsStore.syncing = wasSyncing
+                }
                 return
             }
         }
