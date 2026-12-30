@@ -1,6 +1,6 @@
 # AGENTS.md — Rin Launcher 接手指南
 
-> 面向下一位接手的 AI / 工程师。最后更新：2026-12-19，基线 `v1.3.1`（commit 见 `git log`）。
+> 面向下一位接手的 AI / 工程师。最后更新：2026-12-30，当前发布基线 `v1.3.4`（commit 见 `git log`）。
 > 发布形态已定案：只有便携 zip，无安装器、无签名（见第 2 节）。
 > 规则优先级：用户当场指令 > 本文件 > 个人偏好。不确定就查代码 / 官方文档，不要凭记忆断言。
 
@@ -215,7 +215,8 @@ UI 改动至少检查：1040×760 默认、900×620 最小、导航展开 / 折�
 
 ## 6. 本机环境与常用命令
 
-这台机器没有 `gh`，系统 Python 也可能没装 ruff / pytest；用项目虚拟环境 `.venv-nuitka\Scripts\python.exe`。
+Windows 本地检查使用项目虚拟环境 `.venv-nuitka\Scripts\python.exe`；GitHub CLI 是否可用取决于当前环境，
+优先使用已认证的 `gh`，不可用时再走 GitHub API。
 
 ```powershell
 .venv-nuitka\Scripts\python.exe -m rin_launcher.main
@@ -258,26 +259,25 @@ UI 改动至少检查：1040×760 默认、900×620 最小、导航展开 / 折�
 ### 9.2 提交与打 tag
 
 ```powershell
-git add <具体文件>; git commit -m "fix(1.2.7-pre): ..."; git push origin main
-git tag v1.2.7-pre; git push origin v1.2.7-pre
+# 变更先通过 PR 合并到 main；在最新 main 上确认版本号与工作区后再打 tag。
+git fetch origin main
+git switch --detach origin/main
+git tag vX.Y.Z
+git push origin refs/tags/vX.Y.Z
 ```
 
-tag 必须匹配 `^v\d+\.\d+\.\d+(-[0-9A-Za-z][0-9A-Za-z.-]*)?$`，否则 Validate tag 直接失败。
+将 `vX.Y.Z` 替换为实际版本；tag 必须匹配 `^v\d+\.\d+\.\d+(-[0-9A-Za-z][0-9A-Za-z.-]*)?$`，
+否则 Validate tag 直接失败。
 `-pre` 结尾自动 `prerelease=true`、`make_latest=false`；不带后缀的 `vX.Y.Z` 是稳定版，走
-`prerelease=false`、`make_latest=true`。发 1.3.0 时同步 `__version__` 去 `-pre`、CHANGELOG 顶层改
-`## 1.3.0（…）— YYYY-MM-DD`、README 版本同步，再 `git tag v1.3.0` 推送。
+`prerelease=false`、`make_latest=true`。Release workflow 会在正文附加该 zip 的 SHA-256。
 
 ### 9.3 监控 Release
 
-本机没有 `gh`，用 GitHub API：
+优先用 `gh` 查看 Release workflow；若当前环境没有已认证的 GitHub CLI，再用 GitHub API：
 
 ```powershell
-$h = @{ 'User-Agent' = 'RinLauncher-CI' }
-$run = (Invoke-RestMethod -Headers $h `
-  "https://api.github.com/repos/yixuan0826/RinLauncher/actions/workflows/release.yml/runs?per_page=1").workflow_runs[0]
-$run.id; $run.status; $run.conclusion
-Invoke-RestMethod -Headers $h "https://api.github.com/repos/yixuan0826/RinLauncher/actions/runs/$($run.id)/jobs" |
-  ForEach-Object { $_.jobs.steps | Select-Object conclusion, name }
+gh run list --repo yixuan0826/RinLauncher --workflow release.yml --limit 1
+gh run view <run-id> --repo yixuan0826/RinLauncher --log
 ```
 
 必须通过的步骤：`Validate tag` → `Ruff` → `Pytest` → `QML lint` → `Build` →
@@ -292,9 +292,9 @@ $rel.prerelease          # True
 $rel.assets | Select-Object name, size, digest
 ```
 
-确认：预发布 `prerelease=true`、`draft=false` 且不是 Latest（1.3.0 起稳定版反过来）；资产唯一
-且名为 `RinLauncher.zip`；`size` 未超 100 MiB 门禁；`digest` 以 `sha256:` 开头并记录到交付说明
-（稳定版写进 Release body，无签名时这是用户唯一能自查的东西）；body 是 CHANGELOG 对应段落。
+确认：预发布 `prerelease=true`、`draft=false` 且不是 Latest（稳定版相反）；资产唯一
+且名为 `RinLauncher.zip`；`size` 未超 100 MiB 门禁；`digest` 以 `sha256:` 开头且与 Release body
+中的 SHA-256 一致；body 是 CHANGELOG 对应段落。
 
 ### 9.5 失败处理
 
@@ -325,7 +325,8 @@ $rel.assets | Select-Object name, size, digest
     `scripts/lint_qml.py`，不要用 PowerShell 直接循环调用。
 12. **本地根目录会生成 `appmodset.conf`**（源码探针 / 首次运行）；
     它被 `.gitignore` 忽略，但发布前要清掉。
-13. **`gh` 不可用**；不要假设能 `gh run watch`，用 REST API 或网页。
+13. **GitHub CLI 依赖当前环境**：可用且已认证时优先使用 `gh`；否则用 GitHub API 或网页，
+不要把某台机器的工具安装状态当作仓库的固定条件。
 14. **不需要本地完整构建**；CI 是发布构建的权威，除非用户明确要求本地
     冻结包验证。
 15. **MiSans 的 `usWeightClass` 用非标准刻度**：Thin 150 / ExtraLight 200 /
@@ -459,20 +460,25 @@ Win10 上不铺系统材质、靠 region 加关掉 DWM 非客户区渲染出圆�
 窗口按已应用模式缓存主题（第 33 条）；验收脚本用 `QQmlEngine.warnings` 而不是
 `qInstallMessageHandler`（第 34 条）。
 
+1.3.4 收口性能与高负载稳定性：UWP 清单元数据缓存最多 64 包，成功图标 LRU 最多 256 项；
+路径状态与 UNC 负缓存过期回收并限量；开始菜单扫描超时后不重复启动工作线程，动作线程并发
+限制为 4；Wi-Fi / 热点异常复位 busy 状态并在退出时抑制晚到信号。稳定性回归包含在 427 个
+Windows CI 测试中。
+
 ### 11.2 当前发布基线
 
-每次发版后只更新这一节，历史数字不要往回改：tag / Release `v1.3.1`；测试 417 passed
-（1.3.1 新增 `test_shell_tweaks.py`、`test_audit_regressions.py` 与若干回归用例，
-同时删除 `test_memory.py`），qmllint 与 `check_qml_load` 各 66 个文件 0 失败；
-体积与 SHA-256 以 Release 页为准。
-1.3.1 是 1.3.0 的缺陷与内存治理修复版（对照基线 `v1.3.0`），完整变化见 CHANGELOG 的
-1.3.1 段；1.3.0 是相对 `v1.2.3` 的首个 Nuitka 稳定版；1.2.12 起没有启动台搜索与
+每次发版后只更新这一节，历史数字不要往回改：tag / Release `v1.3.4`；Windows CI 427 passed，
+Ruff 通过，qmllint 与 `check_qml_load` 各 66 个文件 0 失败；体积与 SHA-256 以 Release 页为准。
+1.3.4 在 1.3.1 基础上继续限制缓存与后台任务资源，完整变化见 CHANGELOG 的 1.3.4 段；1.3.1 是
+1.3.0 的缺陷与内存治理修复版（对照基线 `v1.3.0`），完整变化见 CHANGELOG 的 1.3.1 段；
+1.3.0 是相对 `v1.2.3` 的首个 Nuitka 稳定版；1.2.12 起没有启动台搜索与
 `pypinyin`，搜索只剩「开始菜单选取」里按名称的 Unicode 正则过滤；1.2.13 新增 360 卡死
 防护（`antivirus_guard.py`）与 OOBE 使用指引页。
 
 ### 11.3 下一步建议
 
-1. 安装器与代码签名**已定案不做**（2026-11-30），不要再当待决策项；1.3.0 已发布，`ROADMAP.md` 里仍未勾的是必须真机点一遍的链路（重启 / 恢复模式 / 管理员自启动 / 覆盖升级）。
+1. 安装器与代码签名**已定案不做**（2026-11-30），不要再当待决策项；1.3.4 已发布。
+   仍需真机点验的链路是重启 / 恢复模式 / 管理员自启动 / 覆盖升级。
 2. Program Files 正式支持**取消**；但数据目录 `appmodset.conf` 覆盖机制要留着 —— 便携 zip 解压到只读位置时仍需要它；安装目录可写性已由 `runtime.app_dir_writable()` 在升级前检查。
 3. 设置 / 编辑页内存规则见第 10 节 27~33：新加输入 / 数值 / 滑动 / 复选控件用轻量替代组件，新加对话框走 `Loader` 懒加载并设 `z: 2000`，不要调 `EmptyWorkingSet`。
 4. Win10 22H2 用同版本冻结包复测小窗 / 菜单圆角与材质，以及 MiSans 字重；更新器 / 恢复模式的新改动优先补纯逻辑测试，避免测试里真弹 UAC。

@@ -199,6 +199,8 @@ jobs:
           } else {
             $body = "Rin Launcher $version"
           }
+          $sha256 = (Get-FileHash RinLauncher.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          $body += "`n`n" + 'SHA-256 (`RinLauncher.zip`): `' + $sha256 + '`'
           $body | Set-Content release-notes.md -Encoding utf8
 
       - name: Publish release
