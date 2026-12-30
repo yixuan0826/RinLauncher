@@ -14,6 +14,8 @@ import re
 import subprocess
 import sys
 import time
+from collections import OrderedDict
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -75,8 +77,10 @@ _PACKAGE_REPOSITORY = (
     r"\CurrentVersion\AppModel\Repository\Packages"
 )
 _package_roots: dict[str, Path] | None = None
-# AUMID 的图标只在第一次扫描时解析；之后开选择器直接用缓存。
-_uwp_icon_cache: dict[str, str] = {}
+# AUMID 的图标只在第一次扫描时解析；两级缓存都有上限，避免长期运行无限保留。
+_UWP_ICON_CACHE_LIMIT = 256
+_UWP_MANIFEST_CACHE_LIMIT = 64
+_uwp_icon_cache: OrderedDict[str, str] = OrderedDict()
 
 
 def _clean_icon_location(raw: str) -> str:
@@ -249,6 +253,48 @@ def _xml_attr(node: Any, name: str) -> str:
     return ""
 
 
+def _parse_uwp_manifest(root: Path) -> tuple[
+    dict[str, tuple[str, ...]], tuple[tuple[str, tuple[str, ...]], ...]
+]:
+    """提取每个应用的 Logo 名称，避免缓存整棵 XML 树。"""
+    import xml.etree.ElementTree as ET
+
+    tree = ET.parse(root / "AppxManifest.xml")
+    applications: list[tuple[str, tuple[str, ...]]] = []
+    by_id: dict[str, tuple[str, ...]] = {}
+    for node in tree.iter():
+        if node.tag.split("}")[-1] != "Application":
+            continue
+        visual = next(
+            (child for child in node.iter()
+             if child.tag.split("}")[-1] == "VisualElements"),
+            None,
+        )
+        if visual is None:
+            continue
+        logos = tuple(dict.fromkeys(
+            value
+            for value in (
+                _xml_attr(visual, name)
+                for name in ("Square150x150Logo", "Square44x44Logo", "Logo")
+            )
+            if value
+        ))
+        application_id = node.get("Id", "").lower()
+        applications.append((application_id, logos))
+        if application_id and logos:
+            by_id.setdefault(application_id, logos)
+    return by_id, tuple(applications)
+
+
+@lru_cache(maxsize=_UWP_MANIFEST_CACHE_LIMIT)
+def _cached_uwp_manifest(root: Path) -> tuple[
+    dict[str, tuple[str, ...]], tuple[tuple[str, tuple[str, ...]], ...]
+]:
+    """同一包的多个 AUMID 共用清单解析结果；异常不会进入 lru_cache。"""
+    return _parse_uwp_manifest(root)
+
+
 def _image_area(path: Path) -> int:
     """PNG 的像素面积；读不出来时返回 0（UWP 资源基本都是 PNG）。"""
     try:
@@ -330,46 +376,27 @@ def _fallback_uwp_logo(root: Path) -> Path | None:
 def _uwp_icon(app_id: str) -> str:
     """AUMID → ``file:<图标路径>``；取不到时返回空串（界面退回占位字形）。"""
     key = app_id.lower()
-    if key in _uwp_icon_cache:
-        return _uwp_icon_cache[key]
+    cached = _uwp_icon_cache.get(key)
+    if cached is not None:
+        _uwp_icon_cache.move_to_end(key)
+        return cached
     icon = ""
     family, _, application = app_id.partition("!")
     root = _load_package_roots().get(family.lower())
     if root is not None and application:
-        logos: list[str] = []
-        fallback: list[str] = []
         try:
-            import xml.etree.ElementTree as ET
-
-            tree = ET.parse(root / "AppxManifest.xml")
-            for node in tree.iter():
-                if node.tag.split("}")[-1] != "Application":
-                    continue
-                visual = next(
-                    (child for child in node.iter()
-                     if child.tag.split("}")[-1] == "VisualElements"),
-                    None,
-                )
-                if visual is None:
-                    continue
-                current = [
-                    _xml_attr(visual, name)
-                    for name in ("Square150x150Logo", "Square44x44Logo", "Logo")
-                ]
-                current = [value for value in current if value]
-                is_target = node.get("Id", "").lower() == application.lower()
-                if is_target:
-                    for value in current:
-                        if value not in logos:
-                            logos.append(value)
-                elif not fallback:
-                    fallback = current
-                if is_target and logos:
-                    break
+            by_id, applications = _cached_uwp_manifest(root)
         except Exception:
             logger.debug("Cannot read the manifest of %s", root, exc_info=True)
+            by_id, applications = {}, ()
+        application_key = application.lower()
+        logos = by_id.get(application_key)
         if not logos:
-            logos = fallback
+            logos = next(
+                (values for app_key, values in applications
+                 if app_key != application_key and values),
+                (),
+            )
         best: Path | None = None
         best_area = -1
         for logo in logos:
@@ -390,6 +417,9 @@ def _uwp_icon(app_id: str) -> str:
     # 缓存空串会让这个应用永远拿不到图标。
     if icon:
         _uwp_icon_cache[key] = icon
+        _uwp_icon_cache.move_to_end(key)
+        if len(_uwp_icon_cache) > _UWP_ICON_CACHE_LIMIT:
+            _uwp_icon_cache.popitem(last=False)
     return icon
 
 
