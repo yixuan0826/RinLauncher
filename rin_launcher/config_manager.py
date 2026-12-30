@@ -18,6 +18,7 @@ import sys
 import threading
 import time
 import weakref
+from collections import OrderedDict
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -164,6 +165,9 @@ STORAGE_TTL = 1.5
 # 解析一次全部槽位，这里给每个路径留一份短缓存，并把网络路径的容量读取跳过。
 PATH_STATE_TTL = 8.0
 UNREACHABLE_NETWORK_TTL = 60.0
+PATH_CACHE_LIMIT = 256
+UNREACHABLE_NETWORK_CACHE_LIMIT = 256
+ACTION_WORKER_LIMIT = 4
 
 # ── 备份 ────────────────────────────────────────────────────────
 # 具体文件操作在 backups.py；这里只保留测试和界面会用到的常量别名。
@@ -405,8 +409,11 @@ class ConfigManager(BackupMixin, NotifyMixin, ThumbsMixin, LauncherMixin, System
         # 可移动磁盘缓存：枚举驱动器有系统调用成本，刷新时只问一次。
         self._removable_cache: tuple[float, list[dict[str, Any]]] | None = None
         # 槽位路径状态缓存：路径文本 -> (时间, exists, is_file, total, free, percent)。
-        self._path_cache: dict[str, tuple[float, bool, bool, int, int, int]] = {}
-        self._unreachable_network_paths: dict[str, float] = {}
+        self._path_cache: OrderedDict[
+            str, tuple[float, bool, bool, int, int, int]
+        ] = OrderedDict()
+        self._unreachable_network_paths: OrderedDict[str, float] = OrderedDict()
+        self._action_slots = threading.BoundedSemaphore(ACTION_WORKER_LIMIT)
         # 设置窗口刚建出来时信号可能还没接上，分类请求先存一份（见 takePendingSettingsSection）。
         self._pending_settings_section: str = ""
         # 托盘气泡的投递出口：main.py 在托盘真正起来之后接进来。
@@ -446,6 +453,7 @@ class ConfigManager(BackupMixin, NotifyMixin, ThumbsMixin, LauncherMixin, System
         self._start_menu_view: list[dict[str, Any]] | None = None
         self._start_menu_timeout = 0
         self._start_menu_token = 0
+        self._start_menu_scan_inflight = False
         self._thumb_queue: list[dict[str, Any]] = []
         self._thumb_timer: QTimer | None = None
         self._startMenuScanDone.connect(self._apply_start_menu_apps, Qt.QueuedConnection)

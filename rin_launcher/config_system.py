@@ -394,6 +394,9 @@ class SystemMixin:
         """后台重新扫描开始菜单，完成后经 ``startMenuAppsChanged`` 通知。"""
         if self._start_menu_loading:
             return
+        if self._start_menu_scan_inflight:
+            self.showToast.emit("开始菜单扫描仍在后台运行，请稍后重试", "warning")
+            return
         # 先用内存 / 磁盘缓存秒开（不扫盘），再后台强制刷新。
         quick = start_menu.cached_start_menu_apps()
         if quick:
@@ -410,6 +413,7 @@ class SystemMixin:
         # 超时兜底：扫描卡住时也要把加载态放掉，否则对话框永远转圈。
         self._start_menu_timeout += 1
         timeout_token = self._start_menu_timeout
+        self._start_menu_scan_inflight = True
 
         def expire() -> None:
             if (timeout_token != self._start_menu_timeout
@@ -431,11 +435,20 @@ class SystemMixin:
             # 跨线程 emit 会自动排队到接收者所在线程（GUI）。
             self._startMenuScanDone.emit(token, apps)
 
-        threading.Thread(target=worker, name="rin-start-menu", daemon=True).start()
+        thread = threading.Thread(target=worker, name="rin-start-menu", daemon=True)
+        try:
+            thread.start()
+        except RuntimeError:
+            self._start_menu_scan_inflight = False
+            self._start_menu_loading = False
+            logger.exception("无法启动开始菜单扫描线程")
+            self.showToast.emit("系统资源不足，开始菜单扫描未能启动", "error")
+            self.startMenuLoadingChanged.emit()
 
     def _apply_start_menu_apps(self, token: int, apps: list[dict[str, Any]]) -> None:
         if token != self._start_menu_token:
             return
+        self._start_menu_scan_inflight = False
         # 已经在磁盘上的缩略图首帧就挂回去，对话框重开时不会先闪一列类型图标。
         self._attach_cached_thumbs(apps)
         self._start_menu_apps = apps
@@ -507,14 +520,23 @@ class SystemMixin:
         if self.action_executor is None:
             self.showToast.emit("动作执行器未初始化", "error")
             return
+        if not self._action_slots.acquire(blocking=False):
+            self.showToast.emit("操作过于频繁，请稍后重试", "warning")
+            return
         # 启动程序 / 打开网址也可能卡在 shell 解析或网络路径上；统一放后台线程，
-        # 小窗点击后立刻回收事件，不再等动作跑完。
+        # 小窗点击后立刻回收事件；信号量限制并发，防止快速点击无限拉线程。
         if action.get("type") in ("keyboard", "keymouse"):
             self.showToast.emit(f"按键序列已开始: {name}", "info")
-        threading.Thread(
+        thread = threading.Thread(
             target=self._execute_action_worker,
             args=(dict(action), name), name="rin-action", daemon=True,
-        ).start()
+        )
+        try:
+            thread.start()
+        except RuntimeError:
+            self._action_slots.release()
+            logger.exception("无法启动动作执行线程")
+            self.showToast.emit("系统资源不足，操作未能启动", "error")
 
     def _execute_action_worker(self, action: dict, name: str) -> None:
         try:
@@ -522,6 +544,8 @@ class SystemMixin:
         except Exception:
             logger.exception("Background action failed")
             ok = False
+        finally:
+            self._action_slots.release()
         self.showToast.emit(
             f"已执行: {name}" if ok else f"执行失败: {name}",
             "success" if ok else "error")

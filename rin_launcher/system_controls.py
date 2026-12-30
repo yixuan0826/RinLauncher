@@ -89,6 +89,7 @@ class SystemControls(QObject):
         self._poll_pending = False
         # 先置状态再起线程：_winrtReady 可能紧接着从工作线程发出来。
         self._active = False
+        self._stopping = False
         # 线程懒启动：恢复模式、或者用户只开了设置页时根本用不到小窗底部那排
         # 系统卡片，没必要白拉一条线程和整条 winrt 导入链。
         self._winrt_thread: threading.Thread | None = None
@@ -102,6 +103,8 @@ class SystemControls(QObject):
     @Slot(bool)
     def setActive(self, active: bool) -> None:
         """小窗显示 / 隐藏时启停轮询；重新显示时立刻读一次。"""
+        if self._stopping:
+            return
         active = bool(active)
         if active == self._active:
             return
@@ -126,15 +129,20 @@ class SystemControls(QObject):
                            ssid: str, hotspot_available: bool,
                            hotspot_enabled: bool) -> None:
         """工作线程 → 主线程：状态一律用信号投递，不在工作线程碰 QObject 属性。"""
+        if self._stopping:
+            return
         self._networkState.emit(
             wifi_available, wifi_enabled, ssid, hotspot_available, hotspot_enabled)
 
     def _notify_from_thread(self, message: str, level: str) -> None:
+        if self._stopping:
+            return
         self._notifyRequested.emit(message, level)
 
     def _queue_winrt_poll(self) -> None:
         """把一次 Wi-Fi / 热点轮询丢给工作线程；主线程从不直接碰 WinRT。"""
-        if (self._network.available and self._active and not self._poll_pending
+        if (not self._stopping and self._network.available and self._active
+                and not self._poll_pending
                 and not self._wifi_busy and not self._hotspot_busy):
             self._poll_pending = True
             self._winrt_queue.put("poll")
@@ -193,6 +201,8 @@ class SystemControls(QObject):
 
     @Slot()
     def toggleWifi(self) -> None:
+        if self._stopping:
+            return
         # 依赖还在工作线程里加载时也照常排队，加载完会继续处理。
         if self._network.loaded and not self._network.available:
             self.notify.emit("Wi-Fi 控制不可用：缺少 winrt 依赖", "warning")
@@ -236,6 +246,8 @@ class SystemControls(QObject):
 
     @Slot()
     def toggleHotspot(self) -> None:
+        if self._stopping:
+            return
         if self._network.loaded and not self._network.available:
             self.notify.emit("移动热点不可用：缺少 winrt 依赖", "warning")
             return
@@ -274,14 +286,18 @@ class SystemControls(QObject):
     def _winrt_loop(self) -> None:
         """WinRT 专用工作线程：MTA + 串行执行，避免主线程 STA 阻塞报错。"""
         # 依赖在这里才导入（见 system_network.load_winrt），不拖慢小窗的首帧。
-        self._network.load()
+        try:
+            self._network.load()
+        except Exception:
+            logger.exception("WinRT backend initialization failed")
         if self._network.available:
             try:
                 init_apartment(ApartmentType.MULTI_THREADED)
             except Exception:
                 logger.debug("WinRT apartment is already initialized", exc_info=True)
         # 依赖就绪后通知主线程补一次轮询；信号跨线程自动排队。
-        self._winrtReady.emit()
+        if not self._stopping:
+            self._winrtReady.emit()
         while True:
             task = self._winrt_queue.get()
             if task is None:
@@ -290,9 +306,21 @@ class SystemControls(QObject):
                 if task == "poll":
                     self._network.poll()
                 elif task == "wifi":
-                    self._wifiFinished.emit(*self._network.toggle_wifi())
+                    try:
+                        result = self._network.toggle_wifi()
+                    except Exception:
+                        logger.exception("WinRT Wi-Fi task failed")
+                        result = (False, "Wi-Fi 操作失败，请稍后重试")
+                    if not self._stopping:
+                        self._wifiFinished.emit(*result)
                 elif task == "hotspot":
-                    self._hotspotFinished.emit(*self._network.toggle_hotspot())
+                    try:
+                        result = self._network.toggle_hotspot()
+                    except Exception:
+                        logger.exception("WinRT hotspot task failed")
+                        result = (False, "移动热点操作失败，请稍后重试")
+                    if not self._stopping:
+                        self._hotspotFinished.emit(*result)
             except Exception:
                 logger.exception("WinRT worker task %r failed", task)
             finally:
@@ -318,8 +346,18 @@ class SystemControls(QObject):
     @Slot()
     def stop(self) -> None:
         """退出前停掉轮询，别在 QApplication 析构后再碰系统接口。"""
+        if self._stopping:
+            return
+        self._stopping = True
         self._timer.stop()
         thread = self._winrt_thread
         if thread is not None and thread.is_alive():
+            while True:
+                try:
+                    self._winrt_queue.get_nowait()
+                except queue.Empty:
+                    break
             self._winrt_queue.put(None)
             thread.join(timeout=2.0)
+            if thread.is_alive():
+                logger.warning("WinRT worker is still blocked during shutdown")
