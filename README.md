@@ -26,7 +26,8 @@
 
 ## 快速开始
 
-**下载**：从 Releases 下载 `RinLauncher.zip`，解压后运行 `RinLauncher.exe`。数据保存在同级
+**下载**：从 [v1.3.4 Release](https://github.com/yixuan0826/RinLauncher/releases/tag/v1.3.4)
+下载 `RinLauncher.zip`，解压后运行 `RinLauncher.exe`。数据保存在同级
 `data/`（`config.yaml`、`logs/`、`icons/`、`backups/`），目录不可写时回退到 `%APPDATA%\RinLauncher`。
 
 **源码运行**（需要 Python 3.15 或更高；RinUI 由 `requirements.txt` 的 `rinui==0.5.0` 提供，

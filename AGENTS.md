@@ -468,7 +468,9 @@ Windows CI 测试中。
 ### 11.2 当前发布基线
 
 每次发版后只更新这一节，历史数字不要往回改：tag / Release `v1.3.4`；Windows CI 427 passed，
-Ruff 通过，qmllint 与 `check_qml_load` 各 66 个文件 0 失败；体积与 SHA-256 以 Release 页为准。
+Ruff 通过，qmllint 与 `check_qml_load` 各 66 个文件 0 失败。Release workflow
+run `52726427647`（attempt 2）通过；`RinLauncher.zip` 为 64,925,586 B（61.92 MiB），
+SHA-256 `63ecf18fb48ab8dfb003fdd6c1b8f36d7328f2290c7235736c3b13271c61897b`。
 1.3.4 在 1.3.1 基础上继续限制缓存与后台任务资源，完整变化见 CHANGELOG 的 1.3.4 段；1.3.1 是
 1.3.0 的缺陷与内存治理修复版（对照基线 `v1.3.0`），完整变化见 CHANGELOG 的 1.3.1 段；
 1.3.0 是相对 `v1.2.3` 的首个 Nuitka 稳定版；1.2.12 起没有启动台搜索与
