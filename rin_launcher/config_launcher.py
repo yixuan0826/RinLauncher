@@ -8,6 +8,7 @@
 import logging
 import shutil
 import time
+from collections import OrderedDict
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +17,7 @@ from PySide6.QtWidgets import QFileDialog
 
 from rin_launcher.config_manager import (
     PANEL_CAPACITY,
+    PATH_CACHE_LIMIT,
     PATH_STATE_TTL,
     ROW_PANEL,
     ROW_STORAGE,
@@ -28,6 +30,7 @@ from rin_launcher.config_manager import (
     TOOL_CATALOG,
     TOOL_ICONS,
     TOOL_TITLES,
+    UNREACHABLE_NETWORK_CACHE_LIMIT,
     UNREACHABLE_NETWORK_TTL,
     _drive_details,
     _human_size,
@@ -62,10 +65,14 @@ class LauncherMixin:
         now = time.monotonic()
         cached = self._path_cache.get(key)
         if cached is not None and now - cached[0] < PATH_STATE_TTL:
+            self._path_cache.move_to_end(key)
             return cached[1], cached[2], cached[3], cached[4], cached[5]
+        self._path_cache.pop(key, None)
         blocked = self._unreachable_network_paths.get(key)
         if blocked is not None and now - blocked < UNREACHABLE_NETWORK_TTL:
+            self._unreachable_network_paths.move_to_end(key)
             return False, False, 0, 0, 0
+        self._unreachable_network_paths.pop(key, None)
 
         started = time.monotonic()
         try:
@@ -77,6 +84,12 @@ class LauncherMixin:
             # 网络路径首查失败或慢：60 秒内不再重试，避免小窗定时器反复卡住。
             if not exists or time.monotonic() - started > 0.5:
                 self._unreachable_network_paths[key] = now
+                self._unreachable_network_paths.move_to_end(key)
+                for path, stamp in tuple(self._unreachable_network_paths.items()):
+                    if now - stamp >= UNREACHABLE_NETWORK_TTL:
+                        del self._unreachable_network_paths[path]
+                while len(self._unreachable_network_paths) > UNREACHABLE_NETWORK_CACHE_LIMIT:
+                    self._unreachable_network_paths.popitem(last=False)
 
         total = free = percent = 0
         usage_path = target.parent if is_file else target
@@ -90,6 +103,12 @@ class LauncherMixin:
                 free = usage.free
                 percent = round(usage.used / usage.total * 100) if usage.total else 0
         self._path_cache[key] = (now, exists, is_file, total, free, percent)
+        self._path_cache.move_to_end(key)
+        for path, value in tuple(self._path_cache.items()):
+            if now - value[0] >= PATH_STATE_TTL:
+                del self._path_cache[path]
+        while len(self._path_cache) > PATH_CACHE_LIMIT:
+            self._path_cache.popitem(last=False)
         return exists, is_file, total, free, percent
 
     def _resolve_slot(self, slot: dict[str, Any]) -> dict[str, Any] | None:
@@ -244,10 +263,10 @@ class LauncherMixin:
         """
         self._storage_cache = None
         self._removable_cache = None
-        self._path_cache = {
-            key: value for key, value in self._path_cache.items()
+        self._path_cache = OrderedDict(
+            (key, value) for key, value in self._path_cache.items()
             if self._is_network_path(Path(key))
-        }
+        )
         return self.getStorageInfo()
 
     def _storagePath(self) -> Path:

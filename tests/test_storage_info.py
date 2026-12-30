@@ -1,10 +1,15 @@
 """存储卡片：盘根显示卷标、文件夹显示目录名。"""
 
+from pathlib import Path
 from types import SimpleNamespace
 
 import rin_launcher.config_launcher as launcher_module
 import rin_launcher.config_manager as cm_module
-from rin_launcher.config_manager import ConfigManager
+from rin_launcher.config_manager import (
+    PATH_CACHE_LIMIT,
+    UNREACHABLE_NETWORK_CACHE_LIMIT,
+    ConfigManager,
+)
 
 
 def _fake_usage(free: int, total: int) -> SimpleNamespace:
@@ -80,6 +85,28 @@ def test_refresh_storage_info_keeps_unreachable_network_cache(qapp, tmp_path):
         assert dead in manager._unreachable_network_paths
         assert dead in manager._path_cache
         assert local not in manager._path_cache
+    finally:
+        manager.stopWatching()
+
+
+def test_path_caches_prune_expired_entries_and_stay_bounded(
+    qapp, tmp_path, monkeypatch
+):
+    manager = ConfigManager(config_dir=tmp_path)
+    monkeypatch.setattr(type(tmp_path), "exists", lambda _path: False)
+    stale = 0.0
+    manager._path_cache["old-local"] = (stale, False, False, 0, 0, 0)
+    manager._unreachable_network_paths["old-network"] = stale
+
+    try:
+        for index in range(PATH_CACHE_LIMIT + 1):
+            manager._path_state(Path(f"\\\\host\\share\\{index}"))
+
+        assert "old-local" not in manager._path_cache
+        assert "old-network" not in manager._unreachable_network_paths
+        assert len(manager._path_cache) <= PATH_CACHE_LIMIT
+        assert len(manager._unreachable_network_paths) <= UNREACHABLE_NETWORK_CACHE_LIMIT
+        assert f"\\\\host\\share\\{PATH_CACHE_LIMIT}" in manager._path_cache
     finally:
         manager.stopWatching()
 
