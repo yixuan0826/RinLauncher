@@ -2,16 +2,17 @@
 
 > 复盘于 2026-10-16（v1.0.0 之后）。按「先基建、后功能、再发布级」推进；
 > 已完成的条目直接从清单移除，逐版本历史见 `CHANGELOG.md` 与 git log。
-> 当前开发线：**1.3.4 Release 候选**（PR 验证中；合并后按 `v1.3.4` 发布）。
+> 当前发布基线：**1.3.4 正式版**（tag `v1.3.4`；Release workflow 只发布便携 `RinLauncher.zip`）。
 > 发布形态见本文末「发布级」。
 
-## 1.3.4 Release 候选
+## 1.3.4 正式版
 
 - [x] 同一 UWP 包的多个应用共用最多 64 份清单图标元数据，避免重复解析 XML
 - [x] 成功图标缓存改为最多 256 项 LRU；失败结果仍不缓存，保证后续扫描可重试
 - [x] 路径状态缓存过期回收并限量；开始菜单超时扫描去重；动作线程并发限 4；WinRT 异常复位与退出防竞态
 - [x] 增加缓存上限、扫描并发、动作压力及 WinRT 异常回归测试；保持 1.3.4 版本号不变
-- [ ] PR 合并后创建 `v1.3.4` tag 并验收 Release 工作流与 `RinLauncher.zip`
+- [x] Windows CI：427 个测试通过；Ruff、66 个 QML lint 文件和 66 个 QML 引擎加载文件均无失败
+- [x] 通过 `v1.3.4` tag 触发 Release workflow；验收唯一资产 `RinLauncher.zip`、SHA-256 与 100 MiB 门禁
 
 ## 已完成
 
@@ -43,8 +44,8 @@
 - [x] 设置 / 编辑页内存治理：编辑页的格子编辑器 / 开始菜单选择器 / 图标选择器改为
       `Loader` 按需加载、关闭即卸载；`AppTextField` / `RinComboBox` 替代 RinUI 里
       内嵌菜单与图层特效的输入控件；热键输入框去掉额外的 Consolas 字体；设置窗口
-      关掉 NavigationBar 里不可见却反复捕获整页的 `AcrylicBrush`；切页 / 关窗 / 卸载
-      重对话框后 `rin_launcher/memory.trim_working_set()`（`EmptyWorkingSet`）整理工作集
+      关掉 NavigationBar 里不可见却反复捕获整页的 `AcrylicBrush`；曾尝试切页 / 关窗后
+      调用 `EmptyWorkingSet` 整理工作集，但该做法在 1.3.1 已移除（见上方说明）
 - [x] 升级前可写性检查：`runtime.app_dir_writable()` 写探针；`canInstall` 含可写性，
       `_install_archive` 提前拒绝并给出「安装目录不可写，请把程序移到用户目录后重试」，
       `checkInstallation` 的状态里同样提示，更新页显示同一句提示
@@ -134,7 +135,7 @@
 
 ## 待办
 
-### 1.3.0 收尾（P0，按顺序做完再发）
+### 历史手工验证项（仍未完成，不作为当前发布阻塞）
 
 - [ ] 真机验证「重启」「重启到恢复模式」「继续使用」三条链路；这是
       1.2.4→1.2.7 连修四版的根因，不验证就只是又一轮
